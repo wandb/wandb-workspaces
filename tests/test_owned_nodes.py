@@ -1,0 +1,333 @@
+"""Each public object owns its node of the loaded spec.
+
+The workspace root, each section and the run set apply their own edits onto
+the node they were loaded from, and a panel's node follows the panel object.
+These check what that buys over a diff of two whole-spec rebuilds: a moved
+panel keeps what the SDK does not model, run sets beyond the first are left
+alone, a field set to its default is written when the stored spec lacks it,
+and an edit lands on its own node and nowhere else.
+"""
+
+import copy
+import dataclasses
+
+import pytest
+
+import wandb_workspaces.reports.v2 as wr
+import wandb_workspaces.workspaces as ws
+from wandb_workspaces.workspaces import _assignments
+
+from .fake_view_server import (
+    FakeViewServer,
+    fetch_then_save,
+    load_workspace,
+    save_workspace,
+)
+from .spec_harness import (
+    SPECS_DIR,
+    committed_specs,
+    corpus_root,
+    corpus_specs,
+    diff_specs,
+    format_path,
+    load_spec,
+    minimal_spec,
+    run_set,
+    write_errors,
+)
+
+APP_SPEC = load_spec(SPECS_DIR / "app-panel-sandbox.json")
+
+
+def _all_specs():
+    """The committed specs, and the corpus specs marked `corpus` so they
+    run only with `SPEC_CORPUS` set (see test_spec_corpus.py)."""
+    params = [pytest.param(p, id=p.stem) for p in committed_specs()]
+    root = corpus_root()
+    params += [
+        pytest.param(p, id=f"corpus/{p.relative_to(root)}", marks=[pytest.mark.corpus])
+        for p in corpus_specs()
+    ]
+    return params
+
+
+def _bank_section(id, name, panels=(), **overrides):
+    section = {
+        "__id__": id,
+        "name": name,
+        "isOpen": False,
+        "panels": list(panels),
+        "sorted": 0,
+        "pinned": False,
+    }
+    section.update(overrides)
+    return section
+
+
+def _line_plot(id, title, **extra):
+    return {
+        "__id__": id,
+        "viewType": "Run History Line Plot",
+        "config": {"chartTitle": title, "metrics": ["loss"], "xAxis": "_step"},
+        **extra,
+    }
+
+
+def _sections(spec):
+    return spec["section"]["panelBankConfig"]["sections"]
+
+
+def _spec_with_sections(*sections, **section_overrides):
+    spec = minimal_spec(**section_overrides)
+    spec["section"]["panelBankConfig"]["sections"] = list(sections)
+    return spec
+
+
+# The three limits of the diff of rebuilds, now gone
+
+
+def test_a_panel_moved_to_another_section_keeps_what_the_sdk_does_not_model():
+    panel = _line_plot(
+        "p1",
+        "loss",
+        unmodelled={"kept": True},
+        layout={"x": 0, "y": 0, "w": 12, "h": 6},
+    )
+    spec = _spec_with_sections(
+        _bank_section("a", "A", [panel]), _bank_section("b", "B", [])
+    )
+
+    def move(workspace):
+        moved = workspace.sections[0].panels.pop(0)
+        workspace.sections[1].panels.append(moved)
+
+    saved = fetch_then_save(copy.deepcopy(spec), edit=move)
+
+    first, second = _sections(saved)
+    assert first["panels"] == []
+    assert second["panels"] == [panel]
+
+
+def test_a_run_set_edit_leaves_the_other_run_sets_as_loaded():
+    others = [run_set(id="rs2", unmodelled={"kept": 1}), run_set(id="rs3")]
+    spec = minimal_spec(runSets=[run_set(id="rs1")] + others)
+
+    def edit(workspace):
+        workspace.runset_settings.query = "loss"
+
+    saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
+
+    run_sets = saved["section"]["runSets"]
+    assert run_sets[0]["search"]["query"] == "loss"
+    assert run_sets[1:] == others
+
+
+def test_a_field_set_to_its_default_is_written_when_the_stored_spec_lacks_it():
+    section = _bank_section("a", "A")
+    del section["isOpen"]
+    spec = _spec_with_sections(section)
+
+    def edit(workspace):
+        assert workspace.sections[0].is_open is False
+        workspace.sections[0].is_open = False
+
+    saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
+
+    assert _sections(saved)[0]["isOpen"] is False
+    diff = diff_specs(spec, saved)
+    assert [format_path(p) for p in diff.added] == [
+        ".section.panelBankConfig.sections[0].isOpen"
+    ]
+    assert not diff.dropped and not diff.changed
+
+
+def test_a_setting_set_to_its_default_writes_the_whole_modern_block():
+    """The app ignores the legacy block as soon as the modern one has a key,
+    so the forced write carries the migrated legacy block with it."""
+    legacy = {"xAxis": "_step", "smoothingType": "none", "xAxisFormat": "datetime"}
+    spec = minimal_spec(settings=dict(legacy))
+
+    def edit(workspace):
+        workspace.settings.smoothing_weight = 0
+
+    saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
+
+    assert saved["section"]["workspaceSettings"] == {
+        "linePlot": {**legacy, "smoothingWeight": 0}
+    }
+    assert saved["section"]["settings"] == legacy
+
+
+def test_assigning_a_whole_settings_object_writes_each_of_its_fields():
+    section = _bank_section("a", "A")
+    spec = _spec_with_sections(section)
+
+    def edit(workspace):
+        workspace.sections[0].layout_settings = ws.SectionLayoutSettings()
+
+    saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
+
+    assert _sections(saved)[0]["flowConfig"] == {"columnsPerPage": 3, "rowsPerPage": 2}
+
+
+# Identity
+
+
+def test_a_copied_panel_is_new_content_with_its_own_id():
+    spec = _spec_with_sections(_bank_section("a", "A", [_line_plot("p1", "loss")]))
+
+    def edit(workspace):
+        panel = workspace.sections[0].panels[0]
+        workspace.sections[0].panels.append(copy.deepcopy(panel))
+        workspace.sections[0].panels.append(panel)
+
+    saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
+
+    ids = [p["__id__"] for p in _sections(saved)[0]["panels"]]
+    assert ids[0] == "p1"
+    assert len(set(ids)) == 3
+
+
+def test_a_copied_section_keeps_its_content_under_a_fresh_id():
+    section = _bank_section("a", "A", [_line_plot("p1", "loss")], unmodelled=1)
+    spec = _spec_with_sections(section)
+
+    def edit(workspace):
+        workspace.sections.append(copy.deepcopy(workspace.sections[0]))
+
+    saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
+
+    original, duplicate = _sections(saved)
+    assert original == section
+    assert duplicate["__id__"] != "a"
+    assert duplicate["unmodelled"] == 1
+    assert duplicate["panels"][0]["__id__"] != "p1"
+
+
+def test_a_panel_removed_and_put_back_keeps_its_node():
+    panel = _line_plot("p1", "loss", unmodelled=True)
+    spec = _spec_with_sections(_bank_section("a", "A", [panel]))
+
+    def edit(workspace):
+        removed = workspace.sections[0].panels.pop()
+        workspace.sections[0].panels.append(removed)
+
+    assert fetch_then_save(copy.deepcopy(spec), edit=edit) == spec
+
+
+# Section order
+
+
+def test_an_edit_elsewhere_does_not_move_hidden_panels():
+    """A section list left as loaded keeps the stored order, even with
+    Hidden Panels first; only a change to the list puts it last."""
+    spec = _spec_with_sections(
+        _bank_section("hp", "Hidden Panels"), _bank_section("a", "A")
+    )
+    server = FakeViewServer(spec=copy.deepcopy(spec))
+    workspace = load_workspace(server)
+    workspace.sections[1].is_open = True
+    save_workspace(server, workspace)
+    workspace.sections.append(ws.Section(name="Added"))
+    save_workspace(server, workspace)
+
+    edited, added = server.saved_specs()
+    assert [s["name"] for s in _sections(edited)] == ["Hidden Panels", "A"]
+    assert [s["name"] for s in _sections(added)] == ["A", "Added", "Hidden Panels"]
+
+
+# Where an edit lands: every path the save changed is under the node edited
+
+
+def _edit_section_flag(workspace):
+    workspace.sections[0].is_open = not workspace.sections[0].is_open
+    return [".section.panelBankConfig.sections[0]"]
+
+
+def _edit_panel_title(workspace):
+    for i, section in enumerate(workspace.sections):
+        if section.panels:
+            section.panels[0].title = "renamed"
+            return [f".section.panelBankConfig.sections[{i}].panels[0]"]
+    pytest.skip("no panel to edit")
+
+
+def _edit_run_set_query(workspace):
+    workspace.runset_settings.query = "loss"
+    return [".section.runSets[0].search"]
+
+
+def _edit_workspace_setting(workspace):
+    workspace.settings.smoothing_weight = 7
+    return [".section.workspaceSettings"]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        _edit_section_flag,
+        _edit_panel_title,
+        _edit_run_set_query,
+        _edit_workspace_setting,
+    ],
+    ids=["section flag", "panel title", "run set query", "workspace setting"],
+)
+@pytest.mark.parametrize("path", _all_specs())
+def test_an_edit_changes_nothing_outside_its_node(path, edit):
+    """Every path the save changed is under the node the edit belongs to,
+    and the save adds no write-contract error the loaded spec did not have."""
+    spec = load_spec(path)
+    under = []
+    saved = fetch_then_save(copy.deepcopy(spec), edit=lambda w: under.extend(edit(w)))
+
+    diff = diff_specs(spec, saved)
+    changed = [format_path(p) for p in diff.dropped + diff.changed + diff.added]
+    assert changed, "the edit changed nothing"
+    outside = [p for p in changed if not any(p.startswith(u) for u in under)]
+    assert outside == [], f"changed outside {under}: {outside}"
+    assert len(write_errors(saved)) <= len(write_errors(spec))
+
+
+# Tracking
+
+
+def test_assignments_are_recorded_and_cleared_by_a_save():
+    server = FakeViewServer(spec=copy.deepcopy(APP_SPEC))
+    workspace = load_workspace(server)
+    assert _assignments.assigned(workspace.sections[0]) == set()
+
+    workspace.sections[0].is_open = True
+    workspace.settings.smoothing_weight = 2
+    assert _assignments.assigned(workspace.sections[0]) == {"is_open"}
+    assert _assignments.assigned(workspace.settings) == {"smoothing_weight"}
+
+    save_workspace(server, workspace)
+    assert _assignments.assigned(workspace.sections[0]) == set()
+    assert _assignments.assigned(workspace.settings) == set()
+
+
+def test_tracking_does_not_change_the_public_classes():
+    """Equality, repr and the dataclass fields a user sees are as before."""
+    a, b = ws.Section(name="A"), ws.Section(name="A")
+    a.is_open = False
+    assert a == b
+    assert repr(a) == repr(b)
+    assert "_assigned" not in repr(a)
+    public = [
+        f.name for f in dataclasses.fields(ws.Section) if not f.name.startswith("_")
+    ]
+    assert public == [
+        "name",
+        "panels",
+        "is_open",
+        "pinned",
+        "layout_settings",
+        "panel_settings",
+    ]
+
+
+def test_panel_classes_are_unchanged():
+    """Panels are owned by identity, not by a handle on the class, so the
+    reports classes carry nothing new."""
+    assert not hasattr(wr.LinePlot, "_node")
+    assert "_assigned" not in {f.name for f in dataclasses.fields(wr.LinePlot)}

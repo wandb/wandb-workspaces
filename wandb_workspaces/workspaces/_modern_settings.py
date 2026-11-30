@@ -22,7 +22,7 @@ seed back out wherever no edit reached it, so an unedited save sends the
 spec as loaded.
 """
 
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 # The keys of the app's `LinePlotSettings` type (types.ts next to
 # migrateSettings.ts in wandb/core). The app's migration moves a shorter
@@ -136,44 +136,78 @@ def has_settings(modern: Any) -> bool:
 
 Seed = Tuple[Dict[str, Any], Any]
 
+WORKSPACE_BLOCK = "workspaceSettings"
+SECTION_BLOCK = "sectionSettings"
+
+
+def seed_workspace_settings(section: Dict[str, Any]) -> Optional[Seed]:
+    """Give `section`, the `section` of a loaded spec, the `workspaceSettings`
+    block the app would migrate its legacy settings to, unless it already
+    reads a modern one. The app migrates the panel bank's settings and the
+    legacy block together (parseWorkspaceSpec.ts). Returns the seed with the
+    value it replaced, for `unseed`, or None when nothing was seeded."""
+    modern = section.get(WORKSPACE_BLOCK)
+    if has_settings(modern):
+        return None
+    panel_bank_config = section.get("panelBankConfig") or {}
+    seed = organized_from_legacy(
+        {
+            **(panel_bank_config.get("settings") or {}),
+            **(section.get("settings") or {}),
+        }
+    )
+    if isinstance(modern, dict) and "ref" in modern:
+        seed = {"ref": modern["ref"], **seed}
+    original = section.get(WORKSPACE_BLOCK, MISSING)
+    section[WORKSPACE_BLOCK] = seed
+    return seed, original
+
+
+def seed_section_settings(bank_section: Dict[str, Any]) -> Optional[Seed]:
+    """The same for one panel bank section and its `sectionSettings`."""
+    if bank_section.get(SECTION_BLOCK):
+        return None
+    seed = organized_from_legacy(bank_section.get("localPanelSettings") or {})
+    original = bank_section.get(SECTION_BLOCK, MISSING)
+    bank_section[SECTION_BLOCK] = seed
+    return seed, original
+
+
+def unseed(container: Dict[str, Any], key: str, seed: Optional[Seed]) -> None:
+    """Put back what a seed replaced if `container[key]`, after the edits
+    were applied, is still the seed itself: the overlay returns a loaded
+    value as is when no edit reached it, and a new dict when one did."""
+    if seed is None:
+        return
+    seeded, original = seed
+    if container.get(key) is not seeded:
+        return
+    if original is MISSING:
+        del container[key]
+    else:
+        container[key] = original
+
 
 def seed_modern_blocks(spec: Dict[str, Any]) -> List[Seed]:
-    """Give `spec`, a loaded spec, the modern settings blocks the app would
-    migrate its legacy ones to, wherever the app would do that migration.
-    Returns each seed with the value it replaced, for `unseed_untouched`."""
+    """Seed every block of a whole loaded spec; the seeds in document order,
+    for `unseed_untouched`."""
     seeds: List[Seed] = []
     section = spec.get("section")
     if not isinstance(section, dict):
         return seeds
-    panel_bank_config = section.get("panelBankConfig") or {}
-    modern = section.get("workspaceSettings")
-    if not has_settings(modern):
-        # The app migrates the panel bank's settings and the legacy block
-        # together (parseWorkspaceSpec.ts).
-        seed = organized_from_legacy(
-            {
-                **(panel_bank_config.get("settings") or {}),
-                **(section.get("settings") or {}),
-            }
-        )
-        if isinstance(modern, dict) and "ref" in modern:
-            seed = {"ref": modern["ref"], **seed}
-        seeds.append((seed, section.get("workspaceSettings", MISSING)))
-        section["workspaceSettings"] = seed
-    for bank_section in panel_bank_config.get("sections") or []:
-        if not isinstance(bank_section, dict) or bank_section.get("sectionSettings"):
-            continue
-        seed = organized_from_legacy(bank_section.get("localPanelSettings") or {})
-        seeds.append((seed, bank_section.get("sectionSettings", MISSING)))
-        bank_section["sectionSettings"] = seed
+    seed = seed_workspace_settings(section)
+    if seed is not None:
+        seeds.append(seed)
+    for bank_section in (section.get("panelBankConfig") or {}).get("sections") or []:
+        if isinstance(bank_section, dict):
+            seed = seed_section_settings(bank_section)
+            if seed is not None:
+                seeds.append(seed)
     return seeds
 
 
 def unseed_untouched(spec: Dict[str, Any], seeds: List[Seed]) -> None:
-    """Put back what `seed_modern_blocks` replaced wherever `spec`, the spec
-    after the edits were applied, still holds the seed itself: the overlay
-    returns a loaded value as is when no edit reached it, and a new dict
-    when one did."""
+    """Undo `seed_modern_blocks` wherever no edit reached the seed."""
     section = spec.get("section")
     if not isinstance(section, dict):
         return
@@ -183,13 +217,6 @@ def unseed_untouched(spec: Dict[str, Any], seeds: List[Seed]) -> None:
         if isinstance(s, dict)
     ]
     for container in containers:
-        for key in ("workspaceSettings", "sectionSettings"):
-            if key not in container:
-                continue
-            for seed, original in seeds:
-                if container[key] is seed:
-                    if original is MISSING:
-                        del container[key]
-                    else:
-                        container[key] = original
-                    break
+        for key in (WORKSPACE_BLOCK, SECTION_BLOCK):
+            for seed in seeds:
+                unseed(container, key, seed)

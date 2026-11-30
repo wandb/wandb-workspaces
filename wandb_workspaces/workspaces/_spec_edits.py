@@ -5,19 +5,23 @@ spec from them on save, as the SDK did, drops every field they do not model
 and resets every field they fill with a default. Instead, a save starts from
 the spec as loaded and changes only what the user changed.
 
-`apply_edits(loaded, before, after)` takes the spec as loaded, what the SDK
-rebuilds from the public objects right after loading (`before`), and what it
-rebuilds at save time (`after`). Where `before` and `after` agree, the loaded
+`apply_edits(loaded, before, after)` takes a node of the spec as loaded, what
+the object that owns it described right after loading (`before`), and what it
+describes at save time (`after`). Where `before` and `after` agree, the loaded
 value is kept, whatever it is. Where they differ, the user made an edit, and
 `after` wins at that path. Keys the SDK does not model are never in `before`
-or `after`, so they pass through.
+or `after`, so they pass through. `force_paths` then writes the fields the
+user assigned whether or not they changed.
 
-Lists of objects (sections, panels, run sets) are matched by their `__id__`
-or `id`, falling back to equality and then to position, so a panel the user
-moved or a section they renamed keeps the fields the SDK does not model.
+Each owner (the workspace root, a section, the run set) applies its own
+edits onto its own node, and a panel's node follows the panel object, so the
+lists of sections and panels are assembled from their owners rather than
+paired. Lists inside an owner's node (pinned columns, group keys, sort keys)
+are matched by `__id__` or `id`, falling back to equality and then to
+position.
 """
 
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 ID_KEYS = ("__id__", "id")
 
@@ -123,6 +127,70 @@ def _item_id(item: Any) -> Optional[Tuple[str, str]]:
             if isinstance(value, str) and value:
                 return (key, value)
     return None
+
+
+def force_paths(merged: Any, after: Any, paths: Iterable[Tuple[Any, ...]]) -> None:
+    """Write `after`'s value at each of `paths` into `merged`, whether or not
+    `apply_edits` saw a change there: a field the user assigned is written
+    even when it already held that value, so a default the stored spec lacks
+    is written when asked for. A path `after` does not have is removed."""
+    for path in paths:
+        found, value = value_at(after, path)
+        if found:
+            set_at(merged, path, value)
+        else:
+            delete_at(merged, path)
+
+
+def set_at(spec: Any, path: Tuple[Any, ...], value: Any) -> None:
+    """Set `path` in `spec` to `value`, creating the dicts on the way. The
+    dicts along the path are replaced by copies, so a node the overlay kept
+    as loaded is no longer the same object once something under it is
+    written: that is how a seeded settings block is told apart from one no
+    edit reached (see _modern_settings.unseed)."""
+    node = _detached(spec, path[:-1])
+    if node is None:
+        return
+    if isinstance(node, dict) or (isinstance(node, list) and _has(node, path[-1])):
+        node[path[-1]] = value
+
+
+def delete_at(spec: Any, path: Tuple[Any, ...]) -> None:
+    """Remove `path` from `spec` if it is there, copying the dicts on the way
+    as `set_at` does."""
+    if not path:
+        return
+    found, _ = value_at(spec, path)
+    if not found:
+        return
+    parent = _detached(spec, path[:-1])
+    if isinstance(parent, dict):
+        parent.pop(path[-1], None)
+
+
+def _detached(spec: Any, path: Tuple[Any, ...]) -> Any:
+    """The node at `path`, with every dict on the way replaced by a copy of
+    itself in its parent; a missing dict is created. None when the path
+    runs through a list index that is not there or through a scalar."""
+    node = spec
+    for part in path:
+        if isinstance(node, dict):
+            child = node.get(part)
+            if child is None:
+                child = {}
+            elif isinstance(child, dict):
+                child = dict(child)
+            node[part] = child
+            node = child
+        elif _has(node, part):
+            child = node[part]
+            if isinstance(child, dict):
+                child = dict(child)
+                node[part] = child
+            node = child
+        else:
+            return None
+    return node
 
 
 def value_at(spec: Any, path: Tuple[Any, ...]) -> Tuple[bool, Any]:
