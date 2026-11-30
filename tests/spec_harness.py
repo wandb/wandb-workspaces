@@ -3,7 +3,7 @@
 `diff_specs` lists every JSON path a save dropped, added or changed, and
 `write_errors` checks a spec against the view spec schema's write contract,
 the only shape a client may save. The schema is the copy pinned in
-schema/viewspec/ (see scripts/sync_schema.py).
+wandb_workspaces/_viewspec/schema/ (see scripts/sync_schema.py).
 
 Specs come from `tests/specs/*.json`, which are committed and hold no customer
 data, and from the directory named by `SPEC_CORPUS`, which stays outside the
@@ -19,8 +19,8 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import jsonschema
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-SCHEMA_DIR = REPO_ROOT / "schema" / "viewspec"
+from wandb_workspaces._viewspec import SCHEMA_DIR
+
 SPECS_DIR = pathlib.Path(__file__).resolve().parent / "specs"
 CORPUS_ENV = "SPEC_CORPUS"
 

@@ -9,7 +9,7 @@ The main fixture, tests/specs/unmodeled-fields.json, is hand-built from
 #156's: at each level (section, panel bank, a Media Browser panel, run set and
 run feed) it sets fields the SDK has no attribute for. It passes the view spec
 schema's write contract (packages/wandb-schemas in wandb/core, pinned in
-schema/viewspec/), so it is a spec the app would save today. Against #156's
+wandb_workspaces/_viewspec/schema/), so it is a spec the app would save today. Against #156's
 version, it drops the legacy `localPanelSettings` and `settings.ignoreOutliers`,
 which load migrates, and fills in a selection bound's `op` and the hidden
 section's `name`, `isOpen` and `panels`, which the schema requires.
