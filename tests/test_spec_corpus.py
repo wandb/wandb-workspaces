@@ -22,6 +22,8 @@ import copy
 
 import pytest
 
+from wandb_workspaces.workspaces import _contract, _spec_tree
+
 from .fake_view_server import fetch_then_save
 from .spec_harness import (
     committed_specs,
@@ -65,6 +67,20 @@ def test_unedited_save_loses_nothing(path):
     spec, saved = _saved(path)
     diff = diff_specs(spec, saved)
     assert diff.is_lossless, diff.summary()
+
+
+@pytest.mark.parametrize("path", _committed() + _corpus())
+def test_the_read_model_carries_the_spec(path):
+    """A loaded spec is kept as a tree of the generated read models and the
+    dict a save starts from is that tree's dump, so the dump must be the
+    stored spec. Only a spec the read contract rejects has no tree."""
+    spec = load_spec(path)
+    tree = _spec_tree.parse(copy.deepcopy(spec))
+    if tree is None:
+        assert _contract.read_errors(spec), "the read model rejected a spec in contract"
+        return
+    diff = diff_specs(spec, _spec_tree.dump(tree))
+    assert diff.is_lossless and not diff.added, diff.summary()
 
 
 @pytest.mark.parametrize("path", _committed())

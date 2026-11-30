@@ -63,7 +63,15 @@ from wandb_workspaces.reports.v2.internal import TooltipNumberOfRuns, _generate_
 from wandb_workspaces.utils.validators import validate_no_emoji, validate_url
 
 from .. import expr
-from . import _api, _contract, _modern_settings, _spec_edits, _view_names, internal
+from . import (
+    _api,
+    _contract,
+    _modern_settings,
+    _spec_edits,
+    _spec_tree,
+    _view_names,
+    internal,
+)
 from .errors import ViewSpecConflictError
 from ._run_color_groups import (
     RUN_COLOR_GROUP_KEY_PREFIX,
@@ -1008,6 +1016,9 @@ class Workspace(Base):
     # its first save.
     _loaded_spec: Optional[dict] = Field(default=None, init=False, repr=False)
     _loaded_rebuild: Optional[dict] = Field(default=None, init=False, repr=False)
+    # `_loaded_spec` as a tree of the generated read models (see _spec_tree),
+    # or None when the read contract rejects the stored spec.
+    _loaded_model: Optional[Any] = Field(default=None, init=False, repr=False)
     # The run set's `selections` as loaded. With `root: 0` the tree lists the
     # visible runs, so a save edits that list instead of writing hidden runs.
     _stashed_selections: Optional[dict] = Field(default=None, init=False, repr=False)
@@ -1245,9 +1256,11 @@ class Workspace(Base):
             run_id: settings.disabled for run_id, settings in run_settings.items()
         }
         if model.raw_spec is not None:
-            obj._loaded_spec = model.raw_spec
+            obj._set_loaded_spec(model.raw_spec)
         else:
-            obj._loaded_spec = model.spec.model_dump(by_alias=True, exclude_none=True)
+            obj._set_loaded_spec(
+                model.spec.model_dump(by_alias=True, exclude_none=True)
+            )
         obj._loaded_rebuild = obj._rebuilt_spec()
         return obj
 
@@ -1703,8 +1716,17 @@ class Workspace(Base):
         # does not conflict with itself.
         self._internal_updated_at = saved.get("updatedAt")
         # The next save starts from what was just stored.
-        self._loaded_spec = spec
+        self._set_loaded_spec(spec)
         self._loaded_rebuild = rebuilt
+
+    def _set_loaded_spec(self, spec: dict) -> None:
+        """Keep `spec` as the spec the next save starts from: as a tree of
+        the generated read models (`_loaded_model`) and as the dict that tree
+        dumps to (`_loaded_spec`). A spec the read contract rejects has no
+        tree and is kept as it is."""
+        tree = _spec_tree.parse(spec)
+        self._loaded_model = tree
+        self._loaded_spec = spec if tree is None else _spec_tree.dump(tree)
 
     def save_as_new_view(self):
         """
