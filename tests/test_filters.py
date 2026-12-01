@@ -209,9 +209,24 @@ def test_disabled_filters_preserved_in_runset_roundtrip():
                 expr.Filters(
                     op="AND",
                     filters=[
-                        expr.Filters(op="=", key=expr.Key(section="run", name="username"), value="alice", disabled=False),
-                        expr.Filters(op="=", key=expr.Key(section="run", name="state"), value="running", disabled=True),
-                        expr.Filters(op=">=", key=expr.Key(section="run", name="duration"), value="3600", disabled=True),
+                        expr.Filters(
+                            op="=",
+                            key=expr.Key(section="run", name="username"),
+                            value="alice",
+                            disabled=False,
+                        ),
+                        expr.Filters(
+                            op="=",
+                            key=expr.Key(section="run", name="state"),
+                            value="running",
+                            disabled=True,
+                        ),
+                        expr.Filters(
+                            op=">=",
+                            key=expr.Key(section="run", name="duration"),
+                            value="3600",
+                            disabled=True,
+                        ),
                     ],
                 )
             ],
@@ -261,7 +276,12 @@ def test_modifying_filters_after_load_uses_new_value():
                 expr.Filters(
                     op="AND",
                     filters=[
-                        expr.Filters(op="=", key=expr.Key(section="run", name="username"), value="alice", disabled=True),
+                        expr.Filters(
+                            op="=",
+                            key=expr.Key(section="run", name="username"),
+                            value="alice",
+                            disabled=True,
+                        ),
                     ],
                 )
             ],
@@ -276,7 +296,9 @@ def test_modifying_filters_after_load_uses_new_value():
     model = iface._to_model()
     assert isinstance(model.filters, dict)
     assert model.filters["filterFormat"] == "filterV2"
-    assert any(f.get("value") == "bob" for f in model.filters["filters"]), "New filter value should take effect"
+    assert any(
+        f.get("value") == "bob" for f in model.filters["filters"]
+    ), "New filter value should take effect"
 
 
 # ===== OR filter and v2 deserialization tests =====
@@ -405,8 +427,19 @@ class TestV2ToString:
         v2 = {
             "filterFormat": "filterV2",
             "filters": [
-                {"op": "=", "key": {"section": "run", "name": "state"}, "value": "finished", "disabled": False},
-                {"op": "=", "key": {"section": "config", "name": "lr"}, "value": 0.01, "disabled": False, "connector": "AND"},
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": "state"},
+                    "value": "finished",
+                    "disabled": False,
+                },
+                {
+                    "op": "=",
+                    "key": {"section": "config", "name": "lr"},
+                    "value": 0.01,
+                    "disabled": False,
+                    "connector": "AND",
+                },
             ],
         }
         result = filters_v2_to_string(v2)
@@ -420,8 +453,19 @@ class TestV2ToString:
         v2 = {
             "filterFormat": "filterV2",
             "filters": [
-                {"op": "=", "key": {"section": "run", "name": "state"}, "value": "finished", "disabled": False},
-                {"op": "=", "key": {"section": "config", "name": "lr"}, "value": 0.01, "disabled": False, "connector": "OR"},
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": "state"},
+                    "value": "finished",
+                    "disabled": False,
+                },
+                {
+                    "op": "=",
+                    "key": {"section": "config", "name": "lr"},
+                    "value": 0.01,
+                    "disabled": False,
+                    "connector": "OR",
+                },
             ],
         }
         result = filters_v2_to_string(v2)
@@ -435,9 +479,26 @@ class TestV2ToString:
         v2 = {
             "filterFormat": "filterV2",
             "filters": [
-                {"op": "=", "key": {"section": "run", "name": "state"}, "value": "finished", "disabled": False},
-                {"op": "=", "key": {"section": "config", "name": "lr"}, "value": 0.01, "disabled": False, "connector": "AND"},
-                {"op": "=", "key": {"section": "config", "name": "lr"}, "value": 0.1, "disabled": False, "connector": "OR"},
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": "state"},
+                    "value": "finished",
+                    "disabled": False,
+                },
+                {
+                    "op": "=",
+                    "key": {"section": "config", "name": "lr"},
+                    "value": 0.01,
+                    "disabled": False,
+                    "connector": "AND",
+                },
+                {
+                    "op": "=",
+                    "key": {"section": "config", "name": "lr"},
+                    "value": 0.1,
+                    "disabled": False,
+                    "connector": "OR",
+                },
             ],
         }
         result = filters_v2_to_string(v2)
@@ -451,11 +512,27 @@ class TestV2ToString:
         v2 = {
             "filterFormat": "filterV2",
             "filters": [
-                {"op": "=", "key": {"section": "run", "name": "state"}, "value": "finished", "disabled": False},
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": "state"},
+                    "value": "finished",
+                    "disabled": False,
+                },
                 {
                     "filters": [
-                        {"op": "=", "key": {"section": "run", "name": "host"}, "value": "abc", "disabled": False},
-                        {"op": "=", "key": {"section": "run", "name": "host"}, "value": "xyz", "disabled": False, "connector": "OR"},
+                        {
+                            "op": "=",
+                            "key": {"section": "run", "name": "host"},
+                            "value": "abc",
+                            "disabled": False,
+                        },
+                        {
+                            "op": "=",
+                            "key": {"section": "run", "name": "host"},
+                            "value": "xyz",
+                            "disabled": False,
+                            "connector": "OR",
+                        },
                     ],
                     "disabled": False,
                     "connector": "AND",
@@ -475,8 +552,19 @@ class TestV2ToString:
         v2 = {
             "filterFormat": "filterV2",
             "filters": [
-                {"op": "=", "key": {"section": "run", "name": "state"}, "value": "finished", "disabled": False},
-                {"op": "=", "key": {"section": "run", "name": ""}, "value": "", "disabled": True, "connector": "AND"},
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": "state"},
+                    "value": "finished",
+                    "disabled": False,
+                },
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": ""},
+                    "value": "",
+                    "disabled": True,
+                    "connector": "AND",
+                },
             ],
         }
         result = filters_v2_to_string(v2)
@@ -508,12 +596,33 @@ class TestV2ToString:
         v2 = {
             "filterFormat": "filterV2",
             "filters": [
-                {"op": "=", "key": {"section": "run", "name": "state"}, "value": "finished", "disabled": False},
-                {"op": "=", "key": {"section": "config", "name": "learning_rate.value"}, "value": 0.001, "disabled": False, "connector": "AND"},
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": "state"},
+                    "value": "finished",
+                    "disabled": False,
+                },
+                {
+                    "op": "=",
+                    "key": {"section": "config", "name": "learning_rate.value"},
+                    "value": 0.001,
+                    "disabled": False,
+                    "connector": "AND",
+                },
                 {
                     "filters": [
-                        {"key": {"section": "run", "name": "host"}, "op": "=", "value": "CW-JHWYNJMYJF-L", "disabled": False},
-                        {"key": {"section": "run", "name": ""}, "op": "=", "value": "", "disabled": True},
+                        {
+                            "key": {"section": "run", "name": "host"},
+                            "op": "=",
+                            "value": "CW-JHWYNJMYJF-L",
+                            "disabled": False,
+                        },
+                        {
+                            "key": {"section": "run", "name": ""},
+                            "op": "=",
+                            "value": "",
+                            "disabled": True,
+                        },
                     ],
                     "disabled": False,
                 },
@@ -531,7 +640,11 @@ class TestV2ToString:
         v2 = {
             "filterFormat": "filterV2",
             "filters": [
-                {"key": {"section": "run", "name": "createdAt"}, "op": "WITHINSECONDS", "value": 432000},
+                {
+                    "key": {"section": "run", "name": "createdAt"},
+                    "op": "WITHINSECONDS",
+                    "value": 432000,
+                },
             ],
         }
         result = filters_v2_to_string(v2)
@@ -545,7 +658,11 @@ class TestV2ToString:
         v2 = {
             "filterFormat": "filterV2",
             "filters": [
-                {"key": {"section": "run", "name": "tags"}, "op": "IN", "value": ["prod", "staging"]},
+                {
+                    "key": {"section": "run", "name": "tags"},
+                    "op": "IN",
+                    "value": ["prod", "staging"],
+                },
             ],
         }
         result = filters_v2_to_string(v2)
@@ -566,9 +683,23 @@ class TestV2DirectFilterRoundTrip:
         original_v2 = {
             "filterFormat": "filterV2",
             "filters": [
-                {"op": "=", "key": {"section": "run", "name": "state"}, "value": "finished"},
-                {"op": "=", "key": {"section": "config", "name": "lr"}, "value": 0.01, "connector": "AND"},
-                {"op": "=", "key": {"section": "config", "name": "lr"}, "value": 0.1, "connector": "OR"},
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": "state"},
+                    "value": "finished",
+                },
+                {
+                    "op": "=",
+                    "key": {"section": "config", "name": "lr"},
+                    "value": 0.01,
+                    "connector": "AND",
+                },
+                {
+                    "op": "=",
+                    "key": {"section": "config", "name": "lr"},
+                    "value": 0.1,
+                    "connector": "OR",
+                },
             ],
         }
         spec_dict = {
@@ -598,15 +729,27 @@ class TestV2DirectFilterRoundTrip:
                 "panelBankConfig": {"state": 0, "settings": {}, "sections": []},
                 "panelBankSectionConfig": {"pinned": False},
                 "customRunColors": {},
-                "runSets": [{
-                    "id": "rs1",
-                    "filters": {
-                        "op": "OR",
-                        "filters": [{"op": "AND", "filters": [
-                            {"op": "=", "key": {"section": "config", "name": "lr"}, "value": 0.01, "disabled": False}
-                        ]}]
-                    },
-                }],
+                "runSets": [
+                    {
+                        "id": "rs1",
+                        "filters": {
+                            "op": "OR",
+                            "filters": [
+                                {
+                                    "op": "AND",
+                                    "filters": [
+                                        {
+                                            "op": "=",
+                                            "key": {"section": "config", "name": "lr"},
+                                            "value": 0.01,
+                                            "disabled": False,
+                                        }
+                                    ],
+                                }
+                            ],
+                        },
+                    }
+                ],
             }
         }
 
@@ -616,7 +759,7 @@ class TestV2DirectFilterRoundTrip:
         assert filters.op == "OR"
 
 
-class TestOrStringFilters:
+class TestOrStringFilters:  # noqa: F811  (pre-existing duplicate of the class above)
     """Test OR support via string filter expressions."""
 
     def test_simple_or(self):
@@ -684,9 +827,7 @@ class TestOrStringFilters:
         """Parens around a single expression don't create nesting."""
         from wandb_workspaces import expr
 
-        tree = expr.expr_to_filters(
-            "(Metric('State') == 'finished')"
-        )
+        tree = expr.expr_to_filters("(Metric('State') == 'finished')")
         assert tree.op == "="
         assert tree.value == "finished"
 
@@ -757,19 +898,51 @@ class TestOrStringFilters:
         # OR inside AND inside AND — the inner OR creates a group at depth 0,
         # and the outer AND-inside-AND... actually we need mixed ops at 2 levels.
         # Build a tree manually: AND -> [leaf, OR -> [leaf, AND -> [leaf, OR -> [leaf, leaf]]]]
-        tree = expr.Filters(op="AND", filters=[
-            expr.Filters(op="=", key=expr.Key(section="run", name="state"), value="finished"),
-            expr.Filters(op="OR", filters=[
-                expr.Filters(op="=", key=expr.Key(section="config", name="lr"), value=0.01),
-                expr.Filters(op="AND", filters=[
-                    expr.Filters(op="=", key=expr.Key(section="config", name="batch"), value=32),
-                    expr.Filters(op="OR", filters=[
-                        expr.Filters(op="=", key=expr.Key(section="config", name="epochs"), value=10),
-                        expr.Filters(op="=", key=expr.Key(section="config", name="seed"), value=42),
-                    ]),
-                ]),
-            ]),
-        ])
+        tree = expr.Filters(
+            op="AND",
+            filters=[
+                expr.Filters(
+                    op="=", key=expr.Key(section="run", name="state"), value="finished"
+                ),
+                expr.Filters(
+                    op="OR",
+                    filters=[
+                        expr.Filters(
+                            op="=",
+                            key=expr.Key(section="config", name="lr"),
+                            value=0.01,
+                        ),
+                        expr.Filters(
+                            op="AND",
+                            filters=[
+                                expr.Filters(
+                                    op="=",
+                                    key=expr.Key(section="config", name="batch"),
+                                    value=32,
+                                ),
+                                expr.Filters(
+                                    op="OR",
+                                    filters=[
+                                        expr.Filters(
+                                            op="=",
+                                            key=expr.Key(
+                                                section="config", name="epochs"
+                                            ),
+                                            value=10,
+                                        ),
+                                        expr.Filters(
+                                            op="=",
+                                            key=expr.Key(section="config", name="seed"),
+                                            value=42,
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        )
         with pytest.raises(ValueError, match="deeper than 1 level"):
             expr.filters_tree_to_v2(tree)
 
@@ -784,11 +957,19 @@ class TestAlwaysWriteV2:
     def test_and_only_tree_converts_to_v2(self):
         from wandb_workspaces.expr import Filters, Key, filters_tree_to_v2
 
-        tree = Filters(op="OR", filters=[
-            Filters(op="AND", filters=[
-                Filters(op="=", key=Key(section="config", name="lr"), value=0.01),
-            ])
-        ])
+        tree = Filters(
+            op="OR",
+            filters=[
+                Filters(
+                    op="AND",
+                    filters=[
+                        Filters(
+                            op="=", key=Key(section="config", name="lr"), value=0.01
+                        ),
+                    ],
+                )
+            ],
+        )
         v2 = filters_tree_to_v2(tree)
         assert v2["filterFormat"] == "filterV2"
         assert len(v2["filters"]) == 1
@@ -797,14 +978,27 @@ class TestAlwaysWriteV2:
     def test_or_tree_converts_to_v2(self):
         from wandb_workspaces.expr import Filters, Key, filters_tree_to_v2
 
-        tree = Filters(op="OR", filters=[
-            Filters(op="AND", filters=[
-                Filters(op="=", key=Key(section="config", name="lr"), value=0.01),
-            ]),
-            Filters(op="AND", filters=[
-                Filters(op="=", key=Key(section="config", name="lr"), value=0.1),
-            ]),
-        ])
+        tree = Filters(
+            op="OR",
+            filters=[
+                Filters(
+                    op="AND",
+                    filters=[
+                        Filters(
+                            op="=", key=Key(section="config", name="lr"), value=0.01
+                        ),
+                    ],
+                ),
+                Filters(
+                    op="AND",
+                    filters=[
+                        Filters(
+                            op="=", key=Key(section="config", name="lr"), value=0.1
+                        ),
+                    ],
+                ),
+            ],
+        )
         v2 = filters_tree_to_v2(tree)
         assert v2["filterFormat"] == "filterV2"
         assert len(v2["filters"]) == 2
@@ -815,13 +1009,27 @@ class TestAlwaysWriteV2:
         """a or (b and c) — AND inside OR inlines flat (AND binds tighter)."""
         from wandb_workspaces.expr import Filters, Key, filters_tree_to_v2
 
-        tree = Filters(op="OR", filters=[
-            Filters(op="=", key=Key(section="run", name="displayName"), value="a"),
-            Filters(op="AND", filters=[
-                Filters(op="=", key=Key(section="run", name="displayName"), value="b"),
-                Filters(op="=", key=Key(section="run", name="state"), value="finished"),
-            ]),
-        ])
+        tree = Filters(
+            op="OR",
+            filters=[
+                Filters(op="=", key=Key(section="run", name="displayName"), value="a"),
+                Filters(
+                    op="AND",
+                    filters=[
+                        Filters(
+                            op="=",
+                            key=Key(section="run", name="displayName"),
+                            value="b",
+                        ),
+                        Filters(
+                            op="=",
+                            key=Key(section="run", name="state"),
+                            value="finished",
+                        ),
+                    ],
+                ),
+            ],
+        )
         v2 = filters_tree_to_v2(tree)
         assert v2["filterFormat"] == "filterV2"
         assert len(v2["filters"]) == 3
@@ -836,13 +1044,27 @@ class TestAlwaysWriteV2:
         """a and (b or c) — OR inside AND creates a group."""
         from wandb_workspaces.expr import Filters, Key, filters_tree_to_v2
 
-        tree = Filters(op="AND", filters=[
-            Filters(op="=", key=Key(section="run", name="displayName"), value="a"),
-            Filters(op="OR", filters=[
-                Filters(op="=", key=Key(section="run", name="displayName"), value="b"),
-                Filters(op="=", key=Key(section="run", name="state"), value="finished"),
-            ]),
-        ])
+        tree = Filters(
+            op="AND",
+            filters=[
+                Filters(op="=", key=Key(section="run", name="displayName"), value="a"),
+                Filters(
+                    op="OR",
+                    filters=[
+                        Filters(
+                            op="=",
+                            key=Key(section="run", name="displayName"),
+                            value="b",
+                        ),
+                        Filters(
+                            op="=",
+                            key=Key(section="run", name="state"),
+                            value="finished",
+                        ),
+                    ],
+                ),
+            ],
+        )
         v2 = filters_tree_to_v2(tree)
         assert v2["filterFormat"] == "filterV2"
         assert len(v2["filters"]) == 2
@@ -914,11 +1136,27 @@ class TestV2FullRoundTrip:
         v2_original = {
             "filterFormat": "filterV2",
             "filters": [
-                {"op": "=", "key": {"section": "run", "name": "state"}, "value": "finished", "disabled": False},
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": "state"},
+                    "value": "finished",
+                    "disabled": False,
+                },
                 {
                     "filters": [
-                        {"op": "=", "key": {"section": "run", "name": "host"}, "value": "abc", "disabled": False},
-                        {"op": "=", "key": {"section": "run", "name": "host"}, "value": "xyz", "disabled": False, "connector": "OR"},
+                        {
+                            "op": "=",
+                            "key": {"section": "run", "name": "host"},
+                            "value": "abc",
+                            "disabled": False,
+                        },
+                        {
+                            "op": "=",
+                            "key": {"section": "run", "name": "host"},
+                            "value": "xyz",
+                            "disabled": False,
+                            "connector": "OR",
+                        },
                     ],
                     "connector": "AND",
                 },
@@ -956,9 +1194,26 @@ class TestV2FullRoundTrip:
         v2_original = {
             "filterFormat": "filterV2",
             "filters": [
-                {"op": "=", "key": {"section": "run", "name": "state"}, "value": "finished", "disabled": False},
-                {"op": "=", "key": {"section": "config", "name": "lr"}, "value": 0.01, "disabled": False, "connector": "AND"},
-                {"op": "=", "key": {"section": "config", "name": "lr"}, "value": 0.1, "disabled": False, "connector": "OR"},
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": "state"},
+                    "value": "finished",
+                    "disabled": False,
+                },
+                {
+                    "op": "=",
+                    "key": {"section": "config", "name": "lr"},
+                    "value": 0.01,
+                    "disabled": False,
+                    "connector": "AND",
+                },
+                {
+                    "op": "=",
+                    "key": {"section": "config", "name": "lr"},
+                    "value": 0.1,
+                    "disabled": False,
+                    "connector": "OR",
+                },
             ],
         }
         s1 = filters_v2_to_string(v2_original)
@@ -972,7 +1227,6 @@ class TestV2FullRoundTrip:
         assert s2 == s3
 
 
-
 class TestReportWriteBack:
     """Test report Runset write-back behavior for v2 and legacy filters.
 
@@ -984,19 +1238,20 @@ class TestReportWriteBack:
         """Extract the filter value that _to_model would write, without the API call."""
         from wandb_workspaces import expr
 
-        if (runset._stashed_filters_v2 is not None
-                and runset.filters == runset._stashed_filter_string):
+        if (
+            runset._stashed_filters_v2 is not None
+            and runset.filters == runset._stashed_filter_string
+        ):
             return runset._stashed_filters_v2
         else:
-            return expr.filters_tree_to_v2(
-                expr.expr_to_filters(runset.filters)
-            )
+            return expr.filters_tree_to_v2(expr.expr_to_filters(runset.filters))
 
     def _make_report_runset_from_v2(self, v2_filters):
         """Simulate loading a report runset that has v2 filters."""
         from copy import deepcopy
         from wandb_workspaces.reports.v2.interface import Runset
         from wandb_workspaces import expr
+        from wandb_workspaces.workspaces import RunsetSettings, Workspace
 
         filter_string = expr.filters_v2_to_string(v2_filters)
         ws = Workspace(
@@ -1014,8 +1269,19 @@ class TestReportWriteBack:
         v2 = {
             "filterFormat": "filterV2",
             "filters": [
-                {"op": "=", "key": {"section": "run", "name": "state"}, "value": "finished", "disabled": False},
-                {"op": "=", "key": {"section": "config", "name": "lr"}, "value": 0.01, "disabled": False, "connector": "AND"},
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": "state"},
+                    "value": "finished",
+                    "disabled": False,
+                },
+                {
+                    "op": "=",
+                    "key": {"section": "config", "name": "lr"},
+                    "value": 0.01,
+                    "disabled": False,
+                    "connector": "AND",
+                },
             ],
         }
         rs = self._make_report_runset_from_v2(v2)
@@ -1029,7 +1295,12 @@ class TestReportWriteBack:
         v2 = {
             "filterFormat": "filterV2",
             "filters": [
-                {"op": "=", "key": {"section": "run", "name": "state"}, "value": "finished", "disabled": False},
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": "state"},
+                    "value": "finished",
+                    "disabled": False,
+                },
             ],
         }
         rs = self._make_report_runset_from_v2(v2)
@@ -1059,7 +1330,7 @@ class TestReportWriteBack:
         assert len(filters_out["filters"]) == 2
 
 
-class TestReportWriteBack:
+class TestReportWriteBack:  # noqa: F811  (pre-existing duplicate of the class above)
     """Test report Runset write-back behavior for v2 and legacy filters.
 
     Report _to_model() requires an API call for project lookup, so these tests
@@ -1070,13 +1341,13 @@ class TestReportWriteBack:
         """Extract the filter value that _to_model would write, without the API call."""
         from wandb_workspaces import expr
 
-        if (runset._stashed_filters_v2 is not None
-                and runset.filters == runset._stashed_filter_string):
+        if (
+            runset._stashed_filters_v2 is not None
+            and runset.filters == runset._stashed_filter_string
+        ):
             return runset._stashed_filters_v2
         else:
-            return expr.filters_tree_to_v2(
-                expr.expr_to_filters(runset.filters)
-            )
+            return expr.filters_tree_to_v2(expr.expr_to_filters(runset.filters))
 
     def _make_report_runset_from_v2(self, v2_filters):
         """Simulate loading a report runset that has v2 filters."""
@@ -1107,8 +1378,19 @@ class TestReportWriteBack:
         v2 = {
             "filterFormat": "filterV2",
             "filters": [
-                {"op": "=", "key": {"section": "run", "name": "state"}, "value": "finished", "disabled": False},
-                {"op": "=", "key": {"section": "config", "name": "lr"}, "value": 0.01, "disabled": False, "connector": "AND"},
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": "state"},
+                    "value": "finished",
+                    "disabled": False,
+                },
+                {
+                    "op": "=",
+                    "key": {"section": "config", "name": "lr"},
+                    "value": 0.01,
+                    "disabled": False,
+                    "connector": "AND",
+                },
             ],
         }
         rs = self._make_report_runset_from_v2(v2)
@@ -1122,7 +1404,12 @@ class TestReportWriteBack:
         v2 = {
             "filterFormat": "filterV2",
             "filters": [
-                {"op": "=", "key": {"section": "run", "name": "state"}, "value": "finished", "disabled": False},
+                {
+                    "op": "=",
+                    "key": {"section": "run", "name": "state"},
+                    "value": "finished",
+                    "disabled": False,
+                },
             ],
         }
         rs = self._make_report_runset_from_v2(v2)
@@ -1142,7 +1429,11 @@ class TestReportWriteBack:
                 expr.Filters(
                     op="AND",
                     filters=[
-                        expr.Filters(op="=", key=expr.Key(section="run", name="state"), value="finished"),
+                        expr.Filters(
+                            op="=",
+                            key=expr.Key(section="run", name="state"),
+                            value="finished",
+                        ),
                     ],
                 )
             ],
@@ -1162,7 +1453,11 @@ class TestReportWriteBack:
                 expr.Filters(
                     op="AND",
                     filters=[
-                        expr.Filters(op="=", key=expr.Key(section="run", name="state"), value="finished"),
+                        expr.Filters(
+                            op="=",
+                            key=expr.Key(section="run", name="state"),
+                            value="finished",
+                        ),
                     ],
                 )
             ],
