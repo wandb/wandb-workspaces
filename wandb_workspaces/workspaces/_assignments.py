@@ -19,6 +19,7 @@ import dataclasses
 from typing import Any, Iterable, Set
 
 FIELD = "_assigned"
+SCALARS = (bool, int, float, str, type(None))
 
 
 def tracking_field() -> Any:
@@ -32,8 +33,16 @@ def tracked(cls: Any) -> Any:
     base_setattr = cls.__setattr__
 
     def __setattr__(self: Any, name: str, value: Any) -> None:
+        # Assigning an object back to itself (`s.layout_settings =
+        # s.layout_settings`) is not an edit; assigning a scalar is, even to
+        # the value it had, as that is how a default gets written.
+        same_object = (
+            not name.startswith("_")
+            and not isinstance(value, SCALARS)
+            and self.__dict__.get(name) is value
+        )
         base_setattr(self, name, value)
-        if not name.startswith("_"):
+        if not name.startswith("_") and not same_object:
             assigned = self.__dict__.get(FIELD)
             if assigned is not None:
                 assigned.add(name)

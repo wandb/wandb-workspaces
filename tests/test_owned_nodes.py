@@ -335,3 +335,107 @@ def test_panel_classes_are_unchanged():
     reports classes carry nothing new."""
     assert not hasattr(wr.LinePlot, "_node")
     assert "_assigned" not in {f.name for f in dataclasses.fields(wr.LinePlot)}
+
+
+# Replacing objects and copying the workspace
+
+
+def test_replacing_the_run_set_object_edits_the_loaded_run_set():
+    """The workspace owns the first run set's node, so a new `RunsetSettings`
+    is an edit to it, not new content: what the SDK does not model stays."""
+    spec = minimal_spec(
+        runSets=[run_set(runFeed={"pageSize": 50, "metricValences": {}}, unmodelled=1)]
+    )
+
+    def edit(workspace):
+        workspace.runset_settings = ws.RunsetSettings(query="abc")
+
+    saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
+
+    [saved_run_set] = saved["section"]["runSets"]
+    assert saved_run_set["search"]["query"] == "abc"
+    assert saved_run_set["runFeed"]["pageSize"] == 50
+    assert saved_run_set["runFeed"]["metricValences"] == {}
+    assert saved_run_set["unmodelled"] == 1
+
+
+def test_a_deep_copied_workspace_still_owns_its_nodes():
+    """The identity maps are rekeyed to the copied objects, so the copy saves
+    as the original would: unedited, it sends the spec as loaded."""
+    spec = load_spec(SPECS_DIR / "unmodeled-fields.json")
+    server = FakeViewServer(spec=copy.deepcopy(spec))
+    workspace = copy.deepcopy(load_workspace(server))
+
+    save_workspace(server, workspace)
+    [saved] = server.saved_specs()
+
+    assert saved == spec
+
+
+def test_a_deep_copied_workspace_keeps_a_rearranged_section_list_rearranged():
+    spec = _spec_with_sections(
+        _bank_section("hp", "Hidden Panels"), _bank_section("a", "A")
+    )
+    server = FakeViewServer(spec=copy.deepcopy(spec))
+    workspace = load_workspace(server)
+    workspace.sections.append(ws.Section(name="Added"))
+    workspace = copy.deepcopy(workspace)
+    save_workspace(server, workspace)
+    [saved] = server.saved_specs()
+
+    assert [s["name"] for s in _sections(saved)] == ["A", "Added", "Hidden Panels"]
+
+
+def test_assigning_an_object_back_to_itself_is_not_an_edit():
+    """`section.layout_settings = section.layout_settings` changes nothing;
+    assigning a scalar it already holds still writes it (set to default)."""
+
+    def edit(workspace):
+        for section in workspace.sections:
+            section.layout_settings = section.layout_settings
+            section.panel_settings = section.panel_settings
+        workspace.settings = workspace.settings
+        workspace.runset_settings = workspace.runset_settings
+
+    assert fetch_then_save(copy.deepcopy(APP_SPEC), edit=edit) == APP_SPEC
+
+
+# Settings the SDK cannot read
+
+
+def test_an_unknown_point_visualization_method_warns_and_shows_the_default(monkeypatch):
+    from .fake_view_server import capture_termwarns
+
+    warnings = capture_termwarns(monkeypatch)
+    spec = minimal_spec(settings={"pointVisualizationMethod": "something-new"})
+    server = FakeViewServer(spec=copy.deepcopy(spec))
+    workspace = load_workspace(server)
+
+    assert workspace.settings.point_visualization_method == "bucketing"
+    assert any("pointVisualizationMethod" in w for w in warnings)
+    save_workspace(server, workspace)
+    [saved] = server.saved_specs()
+    assert saved == spec
+
+
+def test_a_section_block_holding_only_ref_is_filled_from_the_legacy_block():
+    """As for the workspace: the app reads `sectionSettings` as soon as it
+    has a key other than `ref`, so an edit writes the whole migrated block
+    and keeps the `ref`."""
+    legacy = {"xAxis": "_step", "smoothingWeight": 2}
+    ref = {"type": "panelSettings", "viewID": "v", "id": "r"}
+    spec = _spec_with_sections(
+        _bank_section(
+            "a", "A", localPanelSettings=dict(legacy), sectionSettings={"ref": ref}
+        )
+    )
+
+    def edit(workspace):
+        workspace.sections[0].panel_settings.smoothing_weight = 7
+
+    saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
+
+    assert _sections(saved)[0]["sectionSettings"] == {
+        "ref": ref,
+        "linePlot": {**legacy, "smoothingWeight": 7},
+    }

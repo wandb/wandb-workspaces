@@ -293,7 +293,13 @@ def _workspace_settings_from_legacy(
     elif pvm == "sampling":
         point_viz_method = "downsampling"
     else:
-        raise Exception(f"Unexpected value for {pvm=}")
+        # A value the SDK does not know, like the neighbouring settings: show
+        # the default and leave it as stored.
+        wandb.termwarn(
+            f"Could not read the workspace setting pointVisualizationMethod={pvm!r}; "
+            "showing the default for it. It is kept as stored on save."
+        )
+        point_viz_method = "bucketing"
     values = dict(
         x_axis=x_axis,
         x_min=legacy.get("xAxisMin"),
@@ -1049,16 +1055,6 @@ class RunsetSettings(Base):
         default_factory=dict, init=False, repr=False
     )
 
-    # The run set owns the first `runSets` entry of the loaded spec: `_node`
-    # is that entry as stored and `_baseline` what this object described
-    # right after loading. Other run sets are sent as loaded. Both None for a
-    # workspace made in the SDK until its first save.
-    _node: Optional[dict] = dataclasses.field(
-        default=None, init=False, repr=False, compare=False
-    )
-    _baseline: Optional[dict] = dataclasses.field(
-        default=None, init=False, repr=False, compare=False
-    )
     _assigned: Set[str] = _assignments.tracking_field()
 
     @model_validator(mode="after")
@@ -1203,6 +1199,16 @@ class Workspace(Base):
     # The identities of `sections` as loaded or last saved, so a save can
     # tell a section list left alone from one the user rearranged.
     _bound_order: Any = dataclasses.field(
+        default=None, init=False, repr=False, compare=False
+    )
+    # The first `runSets` entry as loaded and what `runset_settings`
+    # described right after loading. The workspace owns this node, not the
+    # `RunsetSettings` object, so replacing that object is an edit to the
+    # same node rather than new content. Other run sets are sent as loaded.
+    _runset_node: Optional[dict] = dataclasses.field(
+        default=None, init=False, repr=False, compare=False
+    )
+    _runset_baseline: Optional[dict] = dataclasses.field(
         default=None, init=False, repr=False, compare=False
     )
     # `_loaded_spec` as a tree of the generated read models (see _spec_tree),
@@ -1923,10 +1929,11 @@ class Workspace(Base):
 
         # The run set: the first entry is owned, the others sent as loaded.
         run_sets = copy.deepcopy(list(loaded_section.get("runSets") or []))
-        run_set = self.runset_settings
-        if run_set._node is not None and run_sets and isinstance(run_sets[0], dict):
+        if self._runset_node is not None and run_sets and isinstance(run_sets[0], dict):
             baseline = (
-                run_set._baseline if run_set._baseline is not None else pieces.run_set
+                self._runset_baseline
+                if self._runset_baseline is not None
+                else pieces.run_set
             )
             merged = _spec_edits.apply_edits(run_sets[0], baseline, pieces.run_set)
             _spec_edits.force_paths(merged, pieces.run_set, self._forced_runset_paths())
@@ -2025,6 +2032,31 @@ class Workspace(Base):
             objects += [section, section.layout_settings, section.panel_settings]
         return objects
 
+    def __deepcopy__(self, memo: Dict[int, Any]) -> "Workspace":
+        """A copy that still owns its nodes. The panel slots and the bound
+        section order are keyed by object identity, so they are rekeyed to
+        the copied objects; a plain deep copy would keep the originals' keys
+        and save every panel of the copy as new content."""
+        cls = self.__class__
+        copied = cls.__new__(cls)
+        memo[id(self)] = copied
+        for name, value in self.__dict__.items():
+            object.__setattr__(copied, name, copy.deepcopy(value, memo))
+        slots = {
+            id(panel): (panel, node, baseline)
+            for panel, node, baseline in copied._panel_slots.values()
+        }
+        object.__setattr__(copied, "_panel_slots", slots)
+        if self._bound_order is not None:
+            # A section no longer in the list was not copied, so it has no
+            # entry in the memo; keep the mismatch the original had.
+            order = [
+                id(memo[section_id]) if section_id in memo else -1
+                for section_id in self._bound_order
+            ]
+            object.__setattr__(copied, "_bound_order", order)
+        return copied
+
     def _bind_loaded(self) -> None:
         """Give each owner its node of the spec just loaded, and record what
         it describes now, so the next save applies only the edits made since.
@@ -2082,8 +2114,8 @@ class Workspace(Base):
         object.__setattr__(self, "_bound_order", [id(s) for s in self.sections])
         run_sets = section.get("runSets") or []
         node = run_sets[0] if run_sets and isinstance(run_sets[0], dict) else None
-        object.__setattr__(self.runset_settings, "_node", node)
-        object.__setattr__(self.runset_settings, "_baseline", pieces.run_set)
+        object.__setattr__(self, "_runset_node", node)
+        object.__setattr__(self, "_runset_baseline", pieces.run_set)
         _assignments.clear(self._tracked_objects())
 
     def _warn_write_errors(self, spec: dict) -> None:

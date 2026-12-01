@@ -164,10 +164,14 @@ def seed_workspace_settings(section: Dict[str, Any]) -> Optional[Seed]:
 
 
 def seed_section_settings(bank_section: Dict[str, Any]) -> Optional[Seed]:
-    """The same for one panel bank section and its `sectionSettings`."""
-    if bank_section.get(SECTION_BLOCK):
+    """The same for one panel bank section and its `sectionSettings`: a block
+    holding only `ref` is migrated into, as for the workspace."""
+    modern = bank_section.get(SECTION_BLOCK)
+    if has_settings(modern):
         return None
     seed = organized_from_legacy(bank_section.get("localPanelSettings") or {})
+    if isinstance(modern, dict) and "ref" in modern:
+        seed = {"ref": modern["ref"], **seed}
     original = bank_section.get(SECTION_BLOCK, MISSING)
     bank_section[SECTION_BLOCK] = seed
     return seed, original
