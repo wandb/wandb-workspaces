@@ -1,4 +1,4 @@
-"""Each public object owns its node of the loaded spec.
+"""Each public object is bound to its node of the loaded spec.
 
 The workspace root, each section and the run set apply their own edits onto
 the node they were loaded from, and a panel's node follows the panel object.
@@ -331,7 +331,7 @@ def test_tracking_does_not_change_the_public_classes():
 
 
 def test_panel_classes_are_unchanged():
-    """Panels are owned by identity, not by a handle on the class, so the
+    """Panels are bound by identity, not by a handle on the class, so the
     reports classes carry nothing new."""
     assert not hasattr(wr.LinePlot, "_node")
     assert "_assigned" not in {f.name for f in dataclasses.fields(wr.LinePlot)}
@@ -341,7 +341,7 @@ def test_panel_classes_are_unchanged():
 
 
 def test_replacing_the_run_set_object_edits_the_loaded_run_set():
-    """The workspace owns the first run set's node, so a new `RunsetSettings`
+    """The workspace is bound to the first run set's node, so a new `RunsetSettings`
     is an edit to it, not new content: what the SDK does not model stays."""
     spec = minimal_spec(
         runSets=[run_set(runFeed={"pageSize": 50, "metricValences": {}}, unmodelled=1)]
@@ -359,7 +359,7 @@ def test_replacing_the_run_set_object_edits_the_loaded_run_set():
     assert saved_run_set["unmodelled"] == 1
 
 
-def test_a_deep_copied_workspace_still_owns_its_nodes():
+def test_a_deep_copied_workspace_is_still_bound_to_its_nodes():
     """The identity maps are rekeyed to the copied objects, so the copy saves
     as the original would: unedited, it sends the spec as loaded."""
     spec = load_spec(SPECS_DIR / "unmodeled-fields.json")

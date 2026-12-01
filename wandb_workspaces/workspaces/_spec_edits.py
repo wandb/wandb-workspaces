@@ -6,19 +6,18 @@ and resets every field they fill with a default. Instead, a save starts from
 the spec as loaded and changes only what the user changed.
 
 `apply_edits(loaded, before, after)` takes a node of the spec as loaded, what
-the object that owns it described right after loading (`before`), and what it
+the object bound to it described right after loading (`before`), and what it
 describes at save time (`after`). Where `before` and `after` agree, the loaded
 value is kept, whatever it is. Where they differ, the user made an edit, and
 `after` wins at that path. Keys the SDK does not model are never in `before`
 or `after`, so they pass through. `force_paths` then writes the fields the
 user assigned whether or not they changed.
 
-Each owner (the workspace root, a section, the run set) applies its own
-edits onto its own node, and a panel's node follows the panel object, so the
-lists of sections and panels are assembled from their owners rather than
-paired. Lists inside an owner's node (pinned columns, group keys, sort keys)
-are matched by `__id__` or `id`, falling back to equality and then to
-position.
+Each object (the workspace for the root and the first run set, a section, a
+panel) applies its own edits onto the node it is bound to (see _nodes), so
+the lists of sections and panels are assembled from the nodes rather than
+paired. Lists inside a node (pinned columns, group keys, sort keys) are
+matched by `__id__` or `id`, falling back to equality and then to position.
 """
 
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple

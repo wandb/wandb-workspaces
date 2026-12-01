@@ -43,7 +43,7 @@ from typing import (
     cast,
 )
 from typing import List as LList
-from typing import NamedTuple, Set
+from typing import Set
 from urllib.parse import urlparse, urlunparse
 
 import wandb
@@ -69,11 +69,13 @@ from . import (
     _assignments,
     _contract,
     _modern_settings,
+    _nodes,
     _spec_edits,
     _spec_tree,
     _view_names,
     internal,
 )
+from ._nodes import HIDDEN_PANELS
 from .errors import ViewSpecConflictError
 from ._run_color_groups import (
     RUN_COLOR_GROUP_KEY_PREFIX,
@@ -159,100 +161,9 @@ dataclass_config = ConfigDict(validate_assignment=True, extra="forbid")
 
 logger = logging.getLogger(__name__)
 
-# The app keeps the section that holds hidden panels last in every workspace.
-HIDDEN_PANELS = "Hidden Panels"
-
 # What a panel's `layout` dumps as when nobody set one. The app strips layout
 # from workspace panels on load, so a save does not write this default.
 DEFAULT_PANEL_LAYOUT = internal.Layout().model_dump(by_alias=True)
-
-# Where each scalar field of the public objects lands in the spec, for the
-# fields the user assigned (see _assignments): those are written whether or
-# not their value moved, so a default the stored spec lacks is written when
-# asked for. Paths are relative to the owner's node: the workspace root, a
-# section, the run set. List and dict fields are left to the comparison, as
-# their default is empty.
-_WORKSPACE_LINE_PLOT = ("section", _modern_settings.WORKSPACE_BLOCK, "linePlot")
-_WORKSPACE_SETTING_PATHS: Dict[str, Tuple[Tuple[Any, ...], ...]] = {
-    "x_axis": (_WORKSPACE_LINE_PLOT + ("xAxis",),),
-    "x_min": (_WORKSPACE_LINE_PLOT + ("xAxisMin",),),
-    "x_max": (_WORKSPACE_LINE_PLOT + ("xAxisMax",),),
-    "smoothing_type": (_WORKSPACE_LINE_PLOT + ("smoothingType",),),
-    "smoothing_weight": (_WORKSPACE_LINE_PLOT + ("smoothingWeight",),),
-    "ignore_outliers": (_WORKSPACE_LINE_PLOT + ("excludeOutliers",),),
-    "remove_legends_from_panels": (_WORKSPACE_LINE_PLOT + ("showLegend",),),
-    "tooltip_number_of_runs": (_WORKSPACE_LINE_PLOT + ("tooltipNumberOfRuns",),),
-    "tooltip_color_run_names": (_WORKSPACE_LINE_PLOT + ("colorRunNames",),),
-    "max_runs": (_WORKSPACE_LINE_PLOT + ("maxRuns",),),
-    "point_visualization_method": (
-        _WORKSPACE_LINE_PLOT + ("pointVisualizationMethod",),
-    ),
-    "sort_panels_alphabetically": (
-        ("section", _modern_settings.WORKSPACE_BLOCK, "sortAlphabetically"),
-        ("section", "panelBankConfig", "settings", "sortAlphabetically"),
-    ),
-    "group_by_prefix": (
-        ("section", _modern_settings.WORKSPACE_BLOCK, "autoOrganizePrefix"),
-        ("section", "panelBankConfig", "settings", "autoOrganizePrefix"),
-    ),
-}
-_SECTION_PATHS: Dict[str, Tuple[Tuple[Any, ...], ...]] = {
-    "name": (("name",),),
-    "is_open": (("isOpen",),),
-    "pinned": (("pinned",),),
-}
-_SECTION_LAYOUT_PATHS: Dict[str, Tuple[Tuple[Any, ...], ...]] = {
-    "columns": (("flowConfig", "columnsPerPage"),),
-    "rows": (("flowConfig", "rowsPerPage"),),
-}
-_SECTION_LINE_PLOT = (_modern_settings.SECTION_BLOCK, "linePlot")
-_SECTION_PANEL_SETTING_PATHS: Dict[str, Tuple[Tuple[Any, ...], ...]] = {
-    "x_axis": (_SECTION_LINE_PLOT + ("xAxis",),),
-    "x_min": (_SECTION_LINE_PLOT + ("xAxisMin",),),
-    "x_max": (_SECTION_LINE_PLOT + ("xAxisMax",),),
-    "smoothing_type": (_SECTION_LINE_PLOT + ("smoothingType",),),
-    "smoothing_weight": (_SECTION_LINE_PLOT + ("smoothingWeight",),),
-}
-_RUNSET_PATHS: Dict[str, Tuple[Tuple[Any, ...], ...]] = {
-    "query": (("search", "query"),),
-    "regex_query": (("search", "isRegex"),),
-    "baseline_run": (("baselineRunId",),),
-}
-
-
-def _forced(
-    obj: Any, table: Dict[str, Tuple[Tuple[Any, ...], ...]], whole: bool = False
-) -> LList[Tuple[Any, ...]]:
-    """The spec paths of the fields assigned on `obj`, per `table`; all of
-    them when `whole` (the object itself was assigned)."""
-    names = table.keys() if whole else _assignments.assigned(obj)
-    return [path for name in names for path in table.get(name, ())]
-
-
-def _with_unique_id(node: dict, emitted: Set[str]) -> dict:
-    """`node` with an `__id__` no other section or panel of this save has:
-    a copied section or panel, or one listed twice, would otherwise share
-    its original's id, and the app and the overlay key on it."""
-    node_id = node.get("__id__")
-    if isinstance(node_id, str) and node_id:
-        if node_id in emitted:
-            node = {**node, "__id__": _generate_name()}
-        emitted.add(node["__id__"])
-    return node
-
-
-class _Pieces(NamedTuple):
-    """The rebuilt spec, sliced into what each owner describes. `root` is
-    the spec without its sections and run sets; `sections` pairs each
-    section as the save orders them (Hidden Panels last) with its owner,
-    its dump without panels, and its panels' dumps, the owner being None
-    for the Hidden Panels section a new workspace gets; `run_set` is the
-    first run set."""
-
-    root: dict
-    sections: LList[Tuple[Optional["Section"], dict, LList[dict]]]
-    run_set: dict
-
 
 SettingsModel = TypeVar("SettingsModel", bound=BaseModel)
 
@@ -746,15 +657,16 @@ class Section(Base):
     _is_panels_auto: Optional[bool] = Field(default=None, init=False, repr=False)
     _default_name: Optional[str] = Field(default=None, init=False, repr=False)
 
-    # The section owns its node of the loaded spec: `_node` is the section
-    # as stored (without the panels, which follow their own objects) and
-    # `_baseline` what this object described right after loading, so a save
-    # can apply only the edits made since onto the node. Both are None for a
-    # section made in the SDK until its first save.
+    # The section is bound to its node of the loaded spec (see _nodes):
+    # `_node` is the section as stored, without the panels, which are bound
+    # to their own objects, and `_loaded_rebuild` what this object described
+    # right after loading, so a save applies only the edits made since onto
+    # the node. Both are None for a section made in the SDK until its first
+    # save.
     _node: Optional[dict] = dataclasses.field(
         default=None, init=False, repr=False, compare=False
     )
-    _baseline: Optional[dict] = dataclasses.field(
+    _loaded_rebuild: Optional[dict] = dataclasses.field(
         default=None, init=False, repr=False, compare=False
     )
     _assigned: Set[str] = _assignments.tracking_field()
@@ -1182,33 +1094,30 @@ class Workspace(Base):
     )
 
     # A save starts from the spec as loaded and applies the user's edits onto
-    # it (see _spec_edits). `_loaded_spec` is that spec, the node the
-    # workspace itself owns; each section and the run set own their node of
-    # it, and a panel's node follows the panel object through `_panel_slots`,
-    # keyed by the panel's identity: `(panel, node, what the panel described
-    # right after loading)`. `_root_baseline` is what the workspace's own
-    # part described right after loading. All empty for a workspace made in
-    # the SDK until its first save.
+    # it, node by node (see _nodes). `_loaded_spec` is that spec; the
+    # workspace is bound to its root and, separately, to the first run set
+    # (`_runset_node`); each section is bound to its own entry, and a panel
+    # to its entry through `_panel_nodes`, keyed by the panel's identity:
+    # `(panel, node, what the panel described right after loading)`. The
+    # `*_loaded_rebuild` fields are what each part described right after
+    # loading. `_loaded_section_order` is the identities of `sections` as
+    # loaded or last saved, so a save can tell a list left alone from one the
+    # user rearranged. All empty for a workspace made in the SDK until its
+    # first save.
     _loaded_spec: Optional[dict] = Field(default=None, init=False, repr=False)
-    _root_baseline: Optional[dict] = dataclasses.field(
+    _root_loaded_rebuild: Optional[dict] = dataclasses.field(
         default=None, init=False, repr=False, compare=False
     )
-    _panel_slots: Any = dataclasses.field(
+    _panel_nodes: Any = dataclasses.field(
         default_factory=dict, init=False, repr=False, compare=False
     )
-    # The identities of `sections` as loaded or last saved, so a save can
-    # tell a section list left alone from one the user rearranged.
-    _bound_order: Any = dataclasses.field(
+    _loaded_section_order: Any = dataclasses.field(
         default=None, init=False, repr=False, compare=False
     )
-    # The first `runSets` entry as loaded and what `runset_settings`
-    # described right after loading. The workspace owns this node, not the
-    # `RunsetSettings` object, so replacing that object is an edit to the
-    # same node rather than new content. Other run sets are sent as loaded.
     _runset_node: Optional[dict] = dataclasses.field(
         default=None, init=False, repr=False, compare=False
     )
-    _runset_baseline: Optional[dict] = dataclasses.field(
+    _runset_loaded_rebuild: Optional[dict] = dataclasses.field(
         default=None, init=False, repr=False, compare=False
     )
     # `_loaded_spec` as a tree of the generated read models (see _spec_tree),
@@ -1418,7 +1327,7 @@ class Workspace(Base):
             run_id: settings.disabled for run_id, settings in run_settings.items()
         }
         obj._set_loaded_spec(raw)
-        obj._bind_loaded()
+        _nodes.bind_loaded(obj)
         return obj
 
     def _custom_panel_index(self) -> Dict[str, Tuple[Optional[str], dict]]:
@@ -1488,11 +1397,11 @@ class Workspace(Base):
         return config_overrides, placement_overrides
 
     def _sections_to_model(self) -> LList[internal.PanelBankConfigSectionsItem]:
-        """The sections in the order `_ordered_sections` gives, plus the
+        """The sections in the order `_nodes.ordered_sections` gives, plus the
         Hidden Panels section a workspace made in the SDK gets on its first
         save and keeps on every save after, as the saved spec holds it but
         `sections` does not."""
-        ordered, synthesized = self._ordered_sections()
+        ordered, synthesized = _nodes.ordered_sections(self)
         sections = [s._to_model() for s in ordered]
         if synthesized:
             if not self._hidden_panels_id:
@@ -1545,7 +1454,7 @@ class Workspace(Base):
     def _to_model(self) -> internal.View:
         """The view record this workspace describes, with the rebuilt spec as
         its `raw_spec`. A save builds the record itself and sends the spec
-        assembled from the owners; this is for round-trip checks."""
+        assembled from the nodes; this is for round-trip checks."""
         return internal.View(
             entity=self.entity,
             project=self.project,
@@ -1735,9 +1644,9 @@ class Workspace(Base):
         if not view.name:
             view.name = _view_names._generate_view_name()
 
-        view.raw_spec, pieces = self._spec_to_save()
+        view.raw_spec, rebuilt = self._spec_to_save()
         resp = _api.upsert_view2(view)
-        self._set_saved_view(resp["upsertView"]["view"], view.raw_spec, pieces)
+        self._set_saved_view(resp["upsertView"]["view"], view.raw_spec, rebuilt)
 
         wandb.termlog(f"View saved: {self.url}")
         return self
@@ -1808,315 +1717,44 @@ class Workspace(Base):
     # a section or panel keeps everything the SDK does not model wherever it
     # is moved to, and a run set beyond the first is sent as loaded.
 
-    def _ordered_sections(self) -> Tuple[LList["Section"], bool]:
-        """The section objects in the order a save writes them, and whether
-        a Hidden Panels section the objects do not hold follows them: the one
-        a workspace made in the SDK gets.
-
-        The app keeps Hidden Panels last, so that is where it goes whenever
-        the user added, removed or reordered sections. A section list left
-        as loaded keeps the stored order, Hidden Panels wherever it was, so
-        an edit elsewhere does not move sections about."""
-        hidden = [s for s in self.sections if s.name == HIDDEN_PANELS]
-        shown = [s for s in self.sections if s.name != HIDDEN_PANELS]
-        synthesized = not hidden and (
-            self._loaded_spec is None or bool(self._hidden_panels_id)
-        )
-        as_loaded = self._bound_order is not None and self._bound_order == [
-            id(s) for s in self.sections
-        ]
-        return (list(self.sections) if as_loaded else shown + hidden), synthesized
-
-    def _rebuilt_pieces(self) -> _Pieces:
-        """The rebuilt spec, sliced into what each owner describes."""
-        rebuilt = self._rebuilt_spec()
-        section = rebuilt["section"]
-        bank_sections = section["panelBankConfig"].pop("sections")
-        run_sets = section.pop("runSets")
-        ordered, synthesized = self._ordered_sections()
-        owners: LList[Optional[Section]] = list(ordered)
-        if synthesized:
-            owners.append(None)
-        if len(owners) != len(bank_sections):
-            raise RuntimeError(
-                "the rebuilt sections do not line up with the section objects"
-            )
-        sections = []
-        for owner, dump in zip(owners, bank_sections):
-            panels = dump.pop("panels", [])
-            sections.append((owner, dump, panels))
-        return _Pieces(root=rebuilt, sections=sections, run_set=run_sets[0])
-
-    def _spec_to_save(self) -> Tuple[dict, _Pieces]:
-        """`(spec, pieces)`: the spec to send, and what each owner described
-        when it was built. For a loaded workspace every owner applies its own
-        edits onto its own node, so fields the SDK does not model survive; for
-        a new one the spec is what the objects describe."""
-        pieces = self._rebuilt_pieces()
+    def _spec_to_save(self) -> Tuple[dict, _nodes.RebuiltNodes]:
+        """`(spec, rebuilt)`: the spec to send, and what each object described
+        when it was built. For a loaded workspace every object applies its
+        own edits onto the node it is bound to (see _nodes), so fields the
+        SDK does not model survive; for a new one the spec is what the
+        objects describe."""
+        rebuilt = _nodes.rebuild_by_node(self)
         if self._loaded_spec is None:
-            spec = self._assembled_new(pieces)
+            spec = _nodes.new_spec(rebuilt)
         else:
-            spec = self._assembled_loaded(pieces)
+            spec = _nodes.edited_spec(self, rebuilt)
         self._warn_write_errors(spec)
-        return spec, pieces
-
-    @staticmethod
-    def _assembled_new(pieces: _Pieces) -> dict:
-        spec = pieces.root
-        spec["section"]["panelBankConfig"]["sections"] = [
-            {**dump, "panels": panels} for _, dump, panels in pieces.sections
-        ]
-        spec["section"]["runSets"] = [pieces.run_set]
-        return spec
-
-    def _assembled_loaded(self, pieces: _Pieces) -> dict:
-        loaded = self._loaded_spec or {}
-        loaded_section = loaded.get("section") or {}
-        loaded_bank = loaded_section.get("panelBankConfig") or {}
-        loaded_bank_sections = [
-            s for s in loaded_bank.get("sections") or [] if isinstance(s, dict)
-        ]
-
-        # The root: everything but the sections and the run sets, which are
-        # assembled from their owners below. An edit to a setting must write
-        # the whole modern block the app would migrate the stored legacy
-        # block to, not the SDK's dump of it: seed that block, apply the
-        # edits, and take the seed back out where no edit reached it.
-        root = copy.deepcopy(
-            {
-                **{key: value for key, value in loaded.items() if key != "section"},
-                "section": {
-                    **{
-                        key: value
-                        for key, value in loaded_section.items()
-                        if key not in ("panelBankConfig", "runSets")
-                    },
-                    "panelBankConfig": {
-                        key: value
-                        for key, value in loaded_bank.items()
-                        if key != "sections"
-                    },
-                },
-            }
-        )
-        seed = _modern_settings.seed_workspace_settings(root["section"])
-        baseline = (
-            self._root_baseline if self._root_baseline is not None else pieces.root
-        )
-        spec = _spec_edits.apply_edits(root, baseline, pieces.root)
-        _spec_edits.force_paths(spec, pieces.root, self._forced_root_paths())
-        _modern_settings.unseed(spec["section"], _modern_settings.WORKSPACE_BLOCK, seed)
-
-        # The sections, in the order the save writes them. The Hidden Panels
-        # section a workspace made in the SDK got on its first save has no
-        # object; it is sent as loaded.
-        by_id = {s.get("__id__"): s for s in loaded_bank_sections if s.get("__id__")}
-        seen: Set[int] = set()
-        emitted: Set[str] = set()
-        sections = []
-        for owner, dump, panel_dumps in pieces.sections:
-            if owner is not None:
-                sections.append(
-                    self._assembled_section(owner, dump, panel_dumps, seen, emitted)
-                )
-                continue
-            node = by_id.get(self._hidden_panels_id) if self._hidden_panels_id else None
-            if node is not None:
-                sections.append(copy.deepcopy(node))
-            else:
-                sections.append({**dump, "panels": panel_dumps})
-        spec["section"]["panelBankConfig"]["sections"] = sections
-
-        # The run set: the first entry is owned, the others sent as loaded.
-        run_sets = copy.deepcopy(list(loaded_section.get("runSets") or []))
-        if self._runset_node is not None and run_sets and isinstance(run_sets[0], dict):
-            baseline = (
-                self._runset_baseline
-                if self._runset_baseline is not None
-                else pieces.run_set
-            )
-            merged = _spec_edits.apply_edits(run_sets[0], baseline, pieces.run_set)
-            _spec_edits.force_paths(merged, pieces.run_set, self._forced_runset_paths())
-            run_sets[0] = merged
-        else:
-            run_sets = [pieces.run_set] + run_sets[1:]
-        spec["section"]["runSets"] = run_sets
-        return spec
-
-    def _assembled_section(
-        self,
-        owner: "Section",
-        dump: dict,
-        panel_dumps: LList[dict],
-        seen: Set[int],
-        emitted: Set[str],
-    ) -> dict:
-        """`owner`'s node with its edits applied and its panels assembled.
-        A section without a node, or the same object listed a second time,
-        is new content; a copy of a loaded section keeps its node's content
-        under a fresh id."""
-        if owner._node is None or id(owner) in seen:
-            section = dict(dump)
-        else:
-            node = copy.deepcopy(owner._node)
-            node.pop("panels", None)
-            seed = _modern_settings.seed_section_settings(node)
-            baseline = owner._baseline if owner._baseline is not None else dump
-            section = _spec_edits.apply_edits(node, baseline, dump)
-            _spec_edits.force_paths(section, dump, self._forced_section_paths(owner))
-            _modern_settings.unseed(section, _modern_settings.SECTION_BLOCK, seed)
-        seen.add(id(owner))
-        section = _with_unique_id(section, emitted)
-        auto = section.get("isPanelsAuto") is True
-        section["panels"] = [
-            self._assembled_panel(panel, panel_dump, auto, seen, emitted)
-            for panel, panel_dump in zip(owner.panels, panel_dumps)
-        ]
-        return section
-
-    def _assembled_panel(
-        self,
-        panel: Any,
-        dump: dict,
-        auto_section: bool,
-        seen: Set[int],
-        emitted: Set[str],
-    ) -> dict:
-        """`panel`'s node with its edits applied, wherever the panel is now.
-        In a section the app fills itself (`isPanelsAuto: true`) the app's
-        own save keeps only panels marked `isAuto: false` and regenerates the
-        rest, so an edited panel there is marked custom; one sent as loaded
-        is left alone, so saving again changes nothing. A panel without a
-        node (one made in the SDK, or a copy), or the same object listed a
-        second time, is new content, under a fresh id if its own is taken."""
-        slot = self._panel_slots.get(id(panel))
-        if slot is None or slot[0] is not panel or id(panel) in seen:
-            result = dict(dump)
-        else:
-            _, node, baseline = slot
-            node = copy.deepcopy(node)
-            result = _spec_edits.apply_edits(node, baseline, dump)
-            if auto_section and result != node and result.get("isAuto") is None:
-                result = {**result, "isAuto": False}
-        seen.add(id(panel))
-        return _with_unique_id(result, emitted)
-
-    def _forced_root_paths(self) -> LList[Tuple[Any, ...]]:
-        whole = "settings" in _assignments.assigned(self)
-        return _forced(self.settings, _WORKSPACE_SETTING_PATHS, whole=whole)
-
-    @staticmethod
-    def _forced_section_paths(section: "Section") -> LList[Tuple[Any, ...]]:
-        assigned = _assignments.assigned(section)
-        paths = _forced(section, _SECTION_PATHS)
-        paths += _forced(
-            section.layout_settings,
-            _SECTION_LAYOUT_PATHS,
-            whole="layout_settings" in assigned,
-        )
-        paths += _forced(
-            section.panel_settings,
-            _SECTION_PANEL_SETTING_PATHS,
-            whole="panel_settings" in assigned,
-        )
-        return paths
-
-    def _forced_runset_paths(self) -> LList[Tuple[Any, ...]]:
-        whole = "runset_settings" in _assignments.assigned(self)
-        return _forced(self.runset_settings, _RUNSET_PATHS, whole=whole)
-
-    def _tracked_objects(self) -> LList[Any]:
-        objects: LList[Any] = [self, self.settings, self.runset_settings]
-        objects += list(self.runset_settings.run_settings.values())
-        for section in self.sections:
-            objects += [section, section.layout_settings, section.panel_settings]
-        return objects
+        return spec, rebuilt
 
     def __deepcopy__(self, memo: Dict[int, Any]) -> "Workspace":
-        """A copy that still owns its nodes. The panel slots and the bound
-        section order are keyed by object identity, so they are rekeyed to
-        the copied objects; a plain deep copy would keep the originals' keys
-        and save every panel of the copy as new content."""
+        """A copy that is still bound to its nodes. The panel nodes and the
+        loaded section order are keyed by object identity, so they are
+        rekeyed to the copied objects; a plain deep copy would keep the
+        originals' keys and save every panel of the copy as new content."""
         cls = self.__class__
         copied = cls.__new__(cls)
         memo[id(self)] = copied
         for name, value in self.__dict__.items():
             object.__setattr__(copied, name, copy.deepcopy(value, memo))
-        slots = {
-            id(panel): (panel, node, baseline)
-            for panel, node, baseline in copied._panel_slots.values()
+        panel_nodes = {
+            id(panel): (panel, node, loaded_rebuild)
+            for panel, node, loaded_rebuild in copied._panel_nodes.values()
         }
-        object.__setattr__(copied, "_panel_slots", slots)
-        if self._bound_order is not None:
+        object.__setattr__(copied, "_panel_nodes", panel_nodes)
+        if self._loaded_section_order is not None:
             # A section no longer in the list was not copied, so it has no
             # entry in the memo; keep the mismatch the original had.
             order = [
                 id(memo[section_id]) if section_id in memo else -1
-                for section_id in self._bound_order
+                for section_id in self._loaded_section_order
             ]
-            object.__setattr__(copied, "_bound_order", order)
+            object.__setattr__(copied, "_loaded_section_order", order)
         return copied
-
-    def _bind_loaded(self) -> None:
-        """Give each owner its node of the spec just loaded, and record what
-        it describes now, so the next save applies only the edits made since.
-        The loaded sections are in the objects' order."""
-        pieces = self._rebuilt_pieces()
-        dumps = {
-            id(owner): (dump, panels)
-            for owner, dump, panels in pieces.sections
-            if owner is not None
-        }
-        section = (self._loaded_spec or {}).get("section") or {}
-        nodes = (section.get("panelBankConfig") or {}).get("sections") or []
-        slots: Dict[int, Tuple[Any, dict, dict]] = {}
-        for owner, node in zip(self.sections, nodes):
-            if not isinstance(node, dict):
-                continue
-            dump, panel_dumps = dumps[id(owner)]
-            object.__setattr__(owner, "_node", node)
-            object.__setattr__(owner, "_baseline", dump)
-            panel_nodes = node.get("panels") or []
-            for panel, panel_dump, panel_node in zip(
-                owner.panels, panel_dumps, panel_nodes
-            ):
-                slots[id(panel)] = (panel, panel_node, panel_dump)
-        self._finish_binding(pieces, slots, section)
-
-    def _bind_saved(self, pieces: _Pieces) -> None:
-        """After a save, each owner's node is its entry in the spec just
-        sent, in the order it was assembled."""
-        section = (self._loaded_spec or {}).get("section") or {}
-        nodes = (section.get("panelBankConfig") or {}).get("sections") or []
-        slots: Dict[int, Tuple[Any, dict, dict]] = {}
-        bound: Set[int] = set()
-        for (owner, dump, panel_dumps), node in zip(pieces.sections, nodes):
-            if owner is None or id(owner) in bound or not isinstance(node, dict):
-                continue
-            bound.add(id(owner))
-            object.__setattr__(owner, "_node", node)
-            object.__setattr__(owner, "_baseline", dump)
-            panel_nodes = node.get("panels") or []
-            for panel, panel_dump, panel_node in zip(
-                owner.panels, panel_dumps, panel_nodes
-            ):
-                if id(panel) in bound:
-                    continue
-                bound.add(id(panel))
-                slots[id(panel)] = (panel, panel_node, panel_dump)
-        self._finish_binding(pieces, slots, section)
-
-    def _finish_binding(
-        self, pieces: _Pieces, slots: Dict[int, Tuple[Any, dict, dict]], section: dict
-    ) -> None:
-        object.__setattr__(self, "_root_baseline", pieces.root)
-        object.__setattr__(self, "_panel_slots", slots)
-        object.__setattr__(self, "_bound_order", [id(s) for s in self.sections])
-        run_sets = section.get("runSets") or []
-        node = run_sets[0] if run_sets and isinstance(run_sets[0], dict) else None
-        object.__setattr__(self, "_runset_node", node)
-        object.__setattr__(self, "_runset_baseline", pieces.run_set)
-        _assignments.clear(self._tracked_objects())
 
     def _warn_write_errors(self, spec: dict) -> None:
         """Check `spec` against the write contract. Keys carried over from
@@ -2151,7 +1789,7 @@ class Workspace(Base):
             )
 
     def _set_saved_view(
-        self, saved: Dict[str, Any], spec: dict, pieces: _Pieces
+        self, saved: Dict[str, Any], spec: dict, rebuilt: _nodes.RebuiltNodes
     ) -> None:
         # Record what the server returned. After a create, name and id are new and
         # needed for the next save and the URL; after an update they are unchanged.
@@ -2162,7 +1800,7 @@ class Workspace(Base):
         self._internal_updated_at = saved.get("updatedAt")
         # The next save starts from what was just stored.
         self._set_loaded_spec(spec)
-        self._bind_saved(pieces)
+        _nodes.bind_saved(self, rebuilt)
 
     def _set_loaded_spec(self, spec: dict) -> None:
         """Keep `spec` as the spec the next save starts from: as a tree of
@@ -2187,9 +1825,9 @@ class Workspace(Base):
         view.name = _view_names._generate_view_name()
         view.id = ""
 
-        view.raw_spec, pieces = self._spec_to_save()
+        view.raw_spec, rebuilt = self._spec_to_save()
         resp = _api.upsert_view2(view)
-        self._set_saved_view(resp["upsertView"]["view"], view.raw_spec, pieces)
+        self._set_saved_view(resp["upsertView"]["view"], view.raw_spec, rebuilt)
 
         wandb.termlog(f"View saved: {self.url}")
         return self
