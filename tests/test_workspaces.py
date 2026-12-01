@@ -19,9 +19,9 @@ from wandb_workspaces.workspaces._run_color_groups import (
 )
 from tests.weave_panel_factory import WeavePanelFactory
 from wandb_workspaces.utils.validators import (
+    parse_view_url,
     validate_no_emoji,
     validate_spec_version,
-    validate_url,
 )
 from wandb_workspaces.workspaces.errors import SpecVersionError, UnsupportedViewError
 
@@ -180,9 +180,30 @@ def test_section_pinning():
     assert section_from_none.pinned is False
 
 
-def test_load_workspace_from_url():
-    url = "https://app.wandb.test/test_entity/test_project?nw=51cset95tvn"
-
+@pytest.mark.parametrize(
+    "app_url, url",
+    [
+        (
+            "https://app.wandb.test",
+            "https://app.wandb.test/test_entity/test_project?nw=51cset95tvn",
+        ),
+        (
+            "https://app.wandb.test",
+            "https://app.wandb.test/test_entity/test_project/workspace?nw=51cset95tvn",
+        ),
+        (
+            # the app URL has a path, and so does the view URL
+            "https://app.wandb.test/some/prefix/",
+            "https://app.wandb.test/some/prefix/test_entity/test_project?nw=51cset95tvn",
+        ),
+        (
+            # the app URL has a path, and the view URL leaves it out
+            "https://app.wandb.test/some/prefix/",
+            "https://app.wandb.test/test_entity/test_project?nw=51cset95tvn",
+        ),
+    ],
+)
+def test_load_workspace_from_url(app_url, url):
     mock_response = {
         "project": {
             "allViews": {
@@ -199,7 +220,9 @@ def test_load_workspace_from_url():
         }
     }
 
-    mock_api_instance, mock_client = create_mock_wandb_api(mock_response)
+    mock_api_instance, mock_client = create_mock_wandb_api(
+        mock_response, app_url=app_url
+    )
 
     with patch("wandb.Api", return_value=mock_api_instance):
         workspace = ws.Workspace.from_url(url)
@@ -219,6 +242,16 @@ def test_load_workspace_from_url():
             "name": "test_project",
             "viewName": "nw-51cset95tvn-v",
         }
+
+
+def test_load_workspace_from_url_without_view_id_does_not_query():
+    mock_api_instance, mock_client = create_mock_wandb_api()
+
+    with patch("wandb.Api", return_value=mock_api_instance):
+        with pytest.raises(UnsupportedViewError, match="no saved view id"):
+            ws.Workspace.from_url("https://app.wandb.test/test_entity/test_project")
+
+    assert mock_client.execute_graphql.call_count == 0
 
 
 def test_workspace_roundtrips_panel_overrides():
@@ -644,9 +677,10 @@ def test_save_workspace():
         assert "lastUpdatedAt" in cargs_list[1][0][0]
 
 
-def test_workspace_url_uses_service_api_app_url_without_client():
+@pytest.mark.parametrize("app_path", ["", "/", "/wandb", "/wandb/", "/some/prefix"])
+def test_workspace_url_uses_service_api_app_url_without_client(app_path):
     class _ServiceApi:
-        app_url = "https://service.wandb.test/"
+        app_url = f"https://service.wandb.test{app_path}"
 
     class _Api:
         def __init__(self):
@@ -656,7 +690,8 @@ def test_workspace_url_uses_service_api_app_url_without_client():
         workspace = ws.Workspace(entity="ent", project="proj")
         workspace._internal_name = "nw-abc123-v"
 
-        assert workspace.url == "https://service.wandb.test/ent/proj?nw=abc123"
+        root = f"https://service.wandb.test{app_path.rstrip('/')}"
+        assert workspace.url == f"{root}/ent/proj?nw=abc123"
 
 
 @pytest.mark.parametrize(
@@ -700,37 +735,119 @@ def test_validate_spec_version(example, should_pass):
             validate_spec_version(example, expected_version=expected_ver)
 
 
+@pytest.mark.parametrize("app_path", ["", "/", "/wandb", "/some/prefix/"])
 @pytest.mark.parametrize(
-    "example, should_pass",
+    "path_and_query, should_pass",
+    [
+        # saved view url
+        ("/entity/project?nw=ejh7s85g63o", True),
+        # saved view url on the workspace and table pages
+        ("/entity/project/workspace?nw=ejh7s85g63o", True),
+        ("/entity/project/table?nw=ejh7s85g63o", True),
+        # saved view url with a trailing slash
+        ("/entity/project/?nw=ejh7s85g63o", True),
+        # url without a saved view id, or with an empty one
+        ("/entity/project", False),
+        ("/entity/project?nw=", False),
+        # username url
+        ("/entity/project?nw=nwusermegatruong", False),
+        # sweeps url
+        ("/entity/project/sweeps/lqo1hrfk?nw=5ck3t077hir", False),
+        # singular run url
+        ("/entity/project/runs/1mbku38n?nw=1f8jocblz8z", False),
+    ],
+)
+def test_parse_view_url(app_path, path_and_query, should_pass):
+    app_url = f"https://service.wandb.test{app_path}"
+    url = f"https://service.wandb.test{app_path.rstrip('/')}{path_and_query}"
+
+    if should_pass:
+        assert parse_view_url(url, app_url=app_url) == (
+            "entity",
+            "project",
+            "ejh7s85g63o",
+        )
+    else:
+        with pytest.raises(UnsupportedViewError):
+            parse_view_url(url, app_url=app_url)
+
+
+@pytest.mark.parametrize(
+    "url, app_url, expected",
     [
         (
-            # saved view url
+            # the url leaves out the app url's path
+            "https://service.wandb.test/entity/project?nw=ejh7s85g63o",
+            "https://service.wandb.test/wandb/",
+            ("entity", "project"),
+        ),
+        (
+            # the url leaves out the app url's path, and the entity has the
+            # same name as that path
+            "https://service.wandb.test/wandb/project?nw=ejh7s85g63o",
+            "https://service.wandb.test/wandb/",
+            ("wandb", "project"),
+        ),
+        (
+            # the url has the app url's path, and the entity has the same name
+            "https://service.wandb.test/wandb/wandb/project?nw=ejh7s85g63o",
+            "https://service.wandb.test/wandb/",
+            ("wandb", "project"),
+        ),
+        (
+            # the url has the app url's path, and the project is named like a
+            # view page
+            "https://service.wandb.test/wandb/entity/workspace?nw=ejh7s85g63o",
+            "https://service.wandb.test/wandb/",
+            ("entity", "workspace"),
+        ),
+        (
+            # a different host is fine
             "https://wandb.ai/entity/project?nw=ejh7s85g63o",
-            True,
-        ),
-        (
-            # username url
-            "https://wandb.ai/entity/project?nw=nwusermegatruong",
-            False,
-        ),
-        (
-            # sweeps url
-            "https://wandb.ai/entity/project/sweeps/lqo1hrfk?nw=5ck3t077hir",
-            False,
-        ),
-        (
-            # singular run url
-            "https://wandb.ai/entity/project/runs/1mbku38n?nw=1f8jocblz8z",
-            False,
+            "https://service.wandb.test/wandb/",
+            ("entity", "project"),
         ),
     ],
 )
-def test_validate_url(example, should_pass):
-    if should_pass:
-        validate_url(example)
-    else:
-        with pytest.raises(UnsupportedViewError):
-            validate_url(example)
+def test_parse_view_url_reads_the_entity_and_project(url, app_url, expected):
+    view_url = parse_view_url(url, app_url=app_url)
+
+    assert (view_url.entity, view_url.project) == expected
+    assert view_url.nw == "ejh7s85g63o"
+
+
+@pytest.mark.parametrize(
+    "url, app_url",
+    [
+        (
+            # the url has a path that is not the app url's
+            "https://service.wandb.test/some/prefix/entity/project?nw=ejh7s85g63o",
+            "https://service.wandb.test/different/prefix",
+        ),
+        (
+            # the url has a path and the app url has none
+            "https://service.wandb.test/wandb/entity/project?nw=ejh7s85g63o",
+            "https://service.wandb.test",
+        ),
+        (
+            # only the app url's path
+            "https://service.wandb.test/wandb?nw=ejh7s85g63o",
+            "https://service.wandb.test/wandb",
+        ),
+        (
+            # too short to name a project
+            "https://service.wandb.test/entity?nw=ejh7s85g63o",
+            "https://service.wandb.test",
+        ),
+        (
+            "https://service.wandb.test?nw=ejh7s85g63o",
+            "https://service.wandb.test",
+        ),
+    ],
+)
+def test_parse_view_url_rejects_a_path_it_cannot_read(url, app_url):
+    with pytest.raises(UnsupportedViewError, match="looks like"):
+        parse_view_url(url, app_url=app_url)
 
 
 @pytest.mark.parametrize(
