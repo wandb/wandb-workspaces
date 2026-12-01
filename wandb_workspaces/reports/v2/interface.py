@@ -4019,11 +4019,6 @@ def _strip_refs(obj):
 def _url_to_report_id(url):
     segments = [segment for segment in urlparse(url).path.split("/") if segment]
 
-    # A report lives at {entity}/{project}/reports/{name}.  The app URL's own
-    # path can come before that, as in https://forge.coreweave.com/wandb, and
-    # a page of the report such as `edit` can come after.  Take the last
-    # `reports` segment that leaves room for both, so an entity or project
-    # called "reports" does not get in the way.
     name = None
     for i in range(len(segments) - 2, 1, -1):
         if segments[i] == "reports":
