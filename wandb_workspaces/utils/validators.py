@@ -1,6 +1,6 @@
 import unicodedata
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from wandb_workspaces.workspaces.errors import SpecVersionError, UnsupportedViewError
 
@@ -47,6 +47,15 @@ def _path_segments(path: str) -> List[str]:
     return [segment for segment in path.split("/") if segment]
 
 
+def _same_path(segments: List[str], other: List[str]) -> bool:
+    """Compare path segments, ignoring case and percent-encoding."""
+
+    def normalize(path: List[str]) -> List[str]:
+        return [unquote(segment).casefold() for segment in path]
+
+    return normalize(segments) == normalize(other)
+
+
 def _entity_and_project(segments: List[str]) -> Optional[Tuple[str, str]]:
     """Read `{entity}/{project}`, optionally followed by a view page."""
     if len(segments) == 3 and segments[2] in _VIEW_PAGES:
@@ -73,7 +82,7 @@ def parse_view_url(url: str, app_url: str) -> ViewUrl:
     # not {entity}/{project}, read the path as written: it may be a URL
     # without the app path whose entity has the same name as that path.
     found = None
-    if app_segments and segments[: len(app_segments)] == app_segments:
+    if app_segments and _same_path(segments[: len(app_segments)], app_segments):
         found = _entity_and_project(segments[len(app_segments) :])
     if found is None:
         found = _entity_and_project(segments)

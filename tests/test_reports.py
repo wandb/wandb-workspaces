@@ -523,6 +523,19 @@ def test_url_to_report_id_rejects_a_url_that_is_not_a_report(url):
         wr.interface._url_to_report_id(url)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://service.wandb.test/ent/proj/reports/My-Report--",
+        "https://service.wandb.test/ent/proj/reports/My-Report--dGVzdA--",
+        "https://service.wandb.test/wandb/ent/proj/reports/My-Report--/edit",
+    ],
+)
+def test_url_to_report_id_rejects_an_empty_report_id(url):
+    with pytest.raises(ValueError, match="no ID after separator"):
+        wr.interface._url_to_report_id(url)
+
+
 def test_runset_project_lookup(monkeypatch):
     """Test that Runset._to_model() correctly handles project ID lookup"""
     # Mock the wandb API service transport

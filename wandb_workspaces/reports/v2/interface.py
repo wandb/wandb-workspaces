@@ -4035,6 +4035,8 @@ def _url_to_report_id(url):
     # Split at the last '--'
     # title = name[:separator_position]  # Not used, commenting out to fix ruff warning
     report_id = name[separator_position + 2 :]  # +2 to skip the '--'
+    if not report_id:
+        raise ValueError("Attempted to parse invalid View ID: no ID after separator")
 
     # Add correct base64 padding: calculate the number of '=' needed
     pad = (4 - (len(report_id) % 4)) % 4

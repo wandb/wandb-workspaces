@@ -802,6 +802,23 @@ def test_parse_view_url(app_path, path_and_query, should_pass):
             ("entity", "workspace"),
         ),
         (
+            # the app url's path in a different case
+            "https://service.wandb.test/Wandb/entity/project?nw=ejh7s85g63o",
+            "https://service.wandb.test/wandb/",
+            ("entity", "project"),
+        ),
+        (
+            # the app url's path percent-encoded
+            "https://service.wandb.test/my%20app/entity/project?nw=ejh7s85g63o",
+            "https://service.wandb.test/my app/",
+            ("entity", "project"),
+        ),
+        (
+            "https://service.wandb.test/%77andb/entity/project/table?nw=ejh7s85g63o",
+            "https://service.wandb.test/wandb/",
+            ("entity", "project"),
+        ),
+        (
             # a different host is fine
             "https://wandb.ai/entity/project?nw=ejh7s85g63o",
             "https://service.wandb.test/wandb/",
