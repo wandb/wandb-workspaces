@@ -28,7 +28,6 @@ report.save()
 
 import base64
 import copy
-import os
 import warnings
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, Iterable, Optional, Tuple, Union
@@ -715,9 +714,7 @@ class Image(Block):
             Caption appears underneath the image.
     """
 
-    url: str = (
-        "https://raw.githubusercontent.com/wandb/assets/main/wandb-logo-yellow-dots-black-wb.svg"
-    )
+    url: str = "https://raw.githubusercontent.com/wandb/assets/main/wandb-logo-yellow-dots-black-wb.svg"
     caption: TextLikeField = ""
 
     def _to_model(self):
@@ -3661,7 +3658,10 @@ class Report(Base):
 
         scheme = base.scheme
         netloc = base.netloc
-        path = os.path.join(self.entity, self.project, "reports", f"{title}--{self.id}")
+        # The app URL can carry a path of its own, as in
+        # https://forge.coreweave.com/wandb.  Report pages live under it.
+        app_path = base.path.rstrip("/")
+        path = f"{app_path}/{self.entity}/{self.project}/reports/{title}--{self.id}"
         params = ""
         query = ""
         fragment = ""
@@ -4017,10 +4017,15 @@ def _strip_refs(obj):
 
 
 def _url_to_report_id(url):
-    parse_result = urlparse(url)
-    path = parse_result.path
+    segments = [segment for segment in urlparse(url).path.split("/") if segment]
 
-    _, entity, project, _, name = path.split("/")
+    name = None
+    for i in range(len(segments) - 2, 1, -1):
+        if segments[i] == "reports":
+            name = segments[i + 1]
+            break
+    if name is None:
+        raise ValueError(f"Attempted to parse invalid report URL: {url}")
 
     # Use rfind to find the last occurrence of '--'
     separator_position = name.rfind("--")
@@ -4030,6 +4035,8 @@ def _url_to_report_id(url):
     # Split at the last '--'
     # title = name[:separator_position]  # Not used, commenting out to fix ruff warning
     report_id = name[separator_position + 2 :]  # +2 to skip the '--'
+    if not report_id:
+        raise ValueError("Attempted to parse invalid View ID: no ID after separator")
 
     # Add correct base64 padding: calculate the number of '=' needed
     pad = (4 - (len(report_id) % 4)) % 4
