@@ -1,4 +1,5 @@
 import base64
+import copy
 import os
 import sys
 from typing import Any, Dict, Generic, Optional, Type, TypeVar, get_args
@@ -17,6 +18,7 @@ from wandb_workspaces.workspaces._run_color_groups import (
     RUN_COLOR_GROUP_KEY_PREFIX,
     parse_run_color_group_key,
 )
+from tests.fake_view_server import fetch_then_save
 from tests.weave_panel_factory import WeavePanelFactory
 from wandb_workspaces.utils.validators import (
     parse_view_url,
@@ -132,6 +134,12 @@ def test_idempotency(request, factory_name) -> None:
 
     cls = factory.__model__
     assert isinstance(instance, cls)
+
+    if cls is ws.Workspace:
+        # A workspace the SDK wrote loads and saves back unchanged.
+        spec = instance._to_model().raw_spec
+        assert fetch_then_save(copy.deepcopy(spec)) == spec
+        return
 
     model = instance._to_model()
     model2 = cls._from_model(model)._to_model()
@@ -260,42 +268,36 @@ def test_workspace_roundtrips_panel_overrides():
     overrides = {"val_loss": {"config": {"chartTitle": "Loss"}}}
     placements = {"val_loss": {"sectionId": "sec-1", "orderKey": "a0"}}
 
-    spec = ws_internal.WorkspaceViewspec.model_validate(
-        {
-            "section": {
-                "panelBankConfig": {
-                    "state": 1,
-                    "settings": {},
-                    "sections": [{"name": "Charts", "panels": []}],
-                    "panelConfigOverrides": overrides,
-                    "panelPlacementOverrides": placements,
-                },
-                "panelBankSectionConfig": {"name": "Report Panels", "pinned": False},
-                "customRunColors": {},
-                "runSets": [{}],
+    spec = {
+        "section": {
+            "panelBankConfig": {
+                "state": 1,
                 "settings": {},
-            }
+                "sections": [{"name": "Charts", "panels": []}],
+                "panelConfigOverrides": overrides,
+                "panelPlacementOverrides": placements,
+            },
+            "panelBankSectionConfig": {"name": "Report Panels", "pinned": False},
+            "customRunColors": {},
+            "runSets": [{}],
+            "settings": {},
         }
-    )
+    }
     model = ws_internal.View(
-        entity="e", project="p", display_name="d", name="nw-x-v", id="id", spec=spec
+        entity="e", project="p", display_name="d", name="nw-x-v", id="id", raw_spec=spec
     )
 
     workspace = ws.Workspace._from_model(model)
     assert [s.name for s in workspace.sections] == ["Charts"]
 
-    roundtripped = workspace._to_model().spec.section.panel_bank_config
-    assert roundtripped.panel_config_overrides == overrides
-    assert roundtripped.panel_placement_overrides == placements
+    roundtripped = workspace._to_model().raw_spec["section"]["panelBankConfig"]
+    assert roundtripped["panelConfigOverrides"] == overrides
+    assert roundtripped["panelPlacementOverrides"] == placements
 
 
 def test_workspace_without_overrides_omits_override_keys():
     """A from-scratch workspace never emits the UI-only override keys."""
-    dumped = (
-        ws.Workspace(entity="e", project="p")
-        ._to_model()
-        .spec.model_dump(by_alias=True, exclude_none=True)
-    )
+    dumped = ws.Workspace(entity="e", project="p")._to_model().raw_spec
     pbc = dumped["section"]["panelBankConfig"]
     assert "panelConfigOverrides" not in pbc
     assert "panelPlacementOverrides" not in pbc
@@ -319,19 +321,17 @@ def _view_with_custom_panels(
         pbc["panelConfigOverrides"] = config_overrides
     if placement_overrides is not None:
         pbc["panelPlacementOverrides"] = placement_overrides
-    spec = ws_internal.WorkspaceViewspec.model_validate(
-        {
-            "section": {
-                "panelBankConfig": pbc,
-                "panelBankSectionConfig": {"name": "Report Panels", "pinned": False},
-                "customRunColors": {},
-                "runSets": [{}],
-                "settings": {},
-            }
+    spec = {
+        "section": {
+            "panelBankConfig": pbc,
+            "panelBankSectionConfig": {"name": "Report Panels", "pinned": False},
+            "customRunColors": {},
+            "runSets": [{}],
+            "settings": {},
         }
-    )
+    }
     return ws_internal.View(
-        entity="e", project="p", display_name="d", name="nw-x-v", id="id", spec=spec
+        entity="e", project="p", display_name="d", name="nw-x-v", id="id", raw_spec=spec
     )
 
 
@@ -368,9 +368,9 @@ def test_section_id_roundtrips_and_fresh_section_gets_one():
     section = (
         ws.Workspace._from_model(view)
         ._to_model()
-        .spec.section.panel_bank_config.sections[0]
+        .raw_spec["section"]["panelBankConfig"]["sections"][0]
     )
-    assert section.id == "sec-1"
+    assert section["__id__"] == "sec-1"
 
     fresh = ws.Section(name="New")
     first = fresh._to_model().model_dump(by_alias=True, exclude_none=True)
@@ -404,18 +404,18 @@ def test_section_flags_roundtrip_and_fresh_section_omits_them():
     sections = (
         ws.Workspace._from_model(view)
         ._to_model()
-        .spec.section.panel_bank_config.sections
+        .raw_spec["section"]["panelBankConfig"]["sections"]
     )
 
-    manual = sections[0].model_dump(by_alias=True, exclude_none=True)
+    manual = sections[0]
     assert manual["isPanelsAuto"] is False
     assert "defaultName" not in manual
 
-    renamed = sections[1].model_dump(by_alias=True, exclude_none=True)
+    renamed = sections[1]
     assert renamed["isPanelsAuto"] is True
     assert renamed["defaultName"] == "Charts"
 
-    legacy = sections[2].model_dump(by_alias=True, exclude_none=True)
+    legacy = sections[2]
     assert "isPanelsAuto" not in legacy
     assert "defaultName" not in legacy
 
@@ -440,12 +440,12 @@ def test_unflagged_panels_stamped_custom_only_in_ispanelsauto_true_sections():
     workspace = ws.Workspace._from_model(view)
     workspace.sections[0].panels.append(wr.LinePlot(y=["loss"]))
     workspace.sections[1].panels.append(wr.LinePlot(y=["loss"]))
-    sections = workspace._to_model().spec.section.panel_bank_config.sections
+    sections = workspace._to_model().raw_spec["section"]["panelBankConfig"]["sections"]
 
-    stamped = sections[0].panels[0].model_dump(by_alias=True, exclude_none=True)
+    stamped = sections[0]["panels"][0]
     assert stamped["isAuto"] is False
 
-    untouched = sections[1].panels[0].model_dump(by_alias=True, exclude_none=True)
+    untouched = sections[1]["panels"][0]
     assert "isAuto" not in untouched
 
 
@@ -457,10 +457,9 @@ def test_custom_panel_isauto_roundtrips_and_fresh_panel_omits_it():
     panel = (
         ws.Workspace._from_model(view)
         ._to_model()
-        .spec.section.panel_bank_config.sections[0]
-        .panels[0]
+        .raw_spec["section"]["panelBankConfig"]["sections"][0]["panels"][0]
     )
-    assert panel.model_dump(by_alias=True, exclude_none=True)["isAuto"] is False
+    assert panel["isAuto"] is False
 
     fresh = (
         wr.interface.LinePlot(y=["loss"])
@@ -498,13 +497,17 @@ def test_override_resolution_invariants():
         config,
         placement,
     )
-    pbc = ws.Workspace._from_model(view)._to_model().spec.section.panel_bank_config
-    section_ids = {s.id for s in pbc.sections}
-    panel_ids = {p.id for s in pbc.sections for p in s.panels}
+    pbc = (
+        ws.Workspace._from_model(view)
+        ._to_model()
+        .raw_spec["section"]["panelBankConfig"]
+    )
+    section_ids = {s["__id__"] for s in pbc["sections"]}
+    panel_ids = {p["__id__"] for s in pbc["sections"] for p in s["panels"]}
 
-    for ov in pbc.panel_placement_overrides.values():
+    for ov in pbc["panelPlacementOverrides"].values():
         assert ov["sectionId"] in section_ids
-    for key in {**pbc.panel_config_overrides, **pbc.panel_placement_overrides}:
+    for key in {**pbc["panelConfigOverrides"], **pbc["panelPlacementOverrides"]}:
         assert key.split("__custom_panel__:")[-1] in panel_ids
 
 
@@ -523,9 +526,9 @@ def test_placement_override_dropped_when_panel_moves_sections():
     workspace = ws.Workspace._from_model(view)
     workspace.sections[1].panels.append(workspace.sections[0].panels.pop(0))
 
-    pbc = workspace._to_model().spec.section.panel_bank_config
-    assert not pbc.panel_placement_overrides  # dropped (None or {})
-    assert pbc.panel_config_overrides == config  # untouched
+    pbc = workspace._to_model().raw_spec["section"]["panelBankConfig"]
+    assert not pbc.get("panelPlacementOverrides")  # dropped (None or {})
+    assert pbc["panelConfigOverrides"] == config  # untouched
 
 
 def test_config_override_preserved_and_warns_on_edit():
@@ -540,9 +543,9 @@ def test_config_override_preserved_and_warns_on_edit():
     workspace.sections[0].panels[0].title = "Edited"
 
     with patch.object(ws_interface.wandb, "termwarn") as warn:
-        pbc = workspace._to_model().spec.section.panel_bank_config
+        pbc = workspace._to_model().raw_spec["section"]["panelBankConfig"]
     warn.assert_called_once()
-    assert pbc.panel_config_overrides == config
+    assert pbc["panelConfigOverrides"] == config
 
 
 def test_clean_copy_emits_no_override_warning():
@@ -574,9 +577,9 @@ def _view_with_section_settings(
     }
     if workspace_settings is not None:
         section["workspaceSettings"] = workspace_settings
-    spec = ws_internal.WorkspaceViewspec.model_validate({"section": section})
+    spec = {"section": section}
     return ws_internal.View(
-        entity="e", project="p", display_name="d", name="nw-x-v", id="id", spec=spec
+        entity="e", project="p", display_name="d", name="nw-x-v", id="id", raw_spec=spec
     )
 
 
@@ -585,9 +588,7 @@ def test_auto_generate_panels_absent_roundtrips_as_omitted():
     workspace = ws.Workspace._from_model(_view_with_section_settings({}))
     assert workspace.auto_generate_panels is None
 
-    settings = workspace._to_model().spec.model_dump(by_alias=True, exclude_none=True)[
-        "section"
-    ]["settings"]
+    settings = workspace._to_model().raw_spec["section"]["workspaceSettings"]
     assert "shouldAutoGeneratePanels" not in settings
 
 
@@ -596,19 +597,20 @@ def test_auto_generate_panels_reads_legacy_settings():
     view = _view_with_section_settings({"shouldAutoGeneratePanels": True})
     workspace = ws.Workspace._from_model(view)
     assert workspace.auto_generate_panels is True
-    assert workspace._to_model().spec.section.settings.should_auto_generate_panels
+    assert workspace._to_model().raw_spec["section"]["workspaceSettings"][
+        "shouldAutoGeneratePanels"
+    ]
 
 
 def test_auto_generate_panels_reads_modern_workspace_settings():
-    """A modern view is read from workspaceSettings and re-emitted (not the modern
-    block, which stays unwritten so the app's legacy migration still fires)."""
+    """A modern view is read from workspaceSettings and written back there."""
     view = _view_with_section_settings({}, {"shouldAutoGeneratePanels": False})
     workspace = ws.Workspace._from_model(view)
     assert workspace.auto_generate_panels is False
 
     model = workspace._to_model()
-    assert model.spec.section.settings.should_auto_generate_panels is False
-    assert model.spec.section.workspace_settings is None
+    flag = model.raw_spec["section"]["workspaceSettings"]["shouldAutoGeneratePanels"]
+    assert flag is False
 
 
 def test_auto_generate_panels_modern_block_overrides_legacy():
@@ -633,9 +635,7 @@ def test_from_scratch_workspace_emits_auto_generate_panels_false():
     workspace = ws.Workspace(entity="e", project="p")
     assert workspace.auto_generate_panels is False
 
-    settings = workspace._to_model().spec.model_dump(by_alias=True, exclude_none=True)[
-        "section"
-    ]["settings"]
+    settings = workspace._to_model().raw_spec["section"]["workspaceSettings"]
     assert settings["shouldAutoGeneratePanels"] is False
 
 
@@ -906,19 +906,19 @@ def test_column_pinning():
 
     # Backend should receive dict format with True values
     # run:displayName should be auto-added
-    assert model.spec.section.run_sets[0].run_feed.column_pinned == {
+    assert model.raw_spec["section"]["runSets"][0]["runFeed"]["columnPinned"] == {
         "run:displayName": True,
         "summary:accuracy": True,
     }
 
     # column_visible should match column_pinned (pinned columns are the only visible ones)
-    assert model.spec.section.run_sets[0].run_feed.column_visible == {
+    assert model.raw_spec["section"]["runSets"][0]["runFeed"]["columnVisible"] == {
         "run:displayName": True,
         "summary:accuracy": True,
     }
 
     # column_order should also match
-    assert model.spec.section.run_sets[0].run_feed.column_order == [
+    assert model.raw_spec["section"]["runSets"][0]["runFeed"]["columnOrder"] == [
         "run:displayName",
         "summary:accuracy",
     ]
@@ -940,12 +940,12 @@ def test_empty_column_settings():
     )
 
     model = workspace._to_model()
-    run_feed = model.spec.section.run_sets[0].run_feed
+    run_feed = model.raw_spec["section"]["runSets"][0]["runFeed"]
 
     # Verify empty settings serialize correctly
-    assert run_feed.column_pinned == {}
-    assert run_feed.column_visible == {}
-    assert run_feed.column_order == []
+    assert run_feed["columnPinned"] == {}
+    assert run_feed["columnVisible"] == {}
+    assert run_feed["columnOrder"] == []
 
     # Test round-trip - should be empty list
     workspace2 = ws.Workspace._from_model(model)
@@ -965,14 +965,14 @@ def _workspace_with_group_colors(groupby=None, group_colors=None):
 
 def _only_group_color(workspace):
     model = workspace._to_model()
-    custom_run_color = model.spec.section.custom_run_colors
+    custom_run_color = model.raw_spec["section"]["customRunColors"]
     assert len(custom_run_color) == 1
     key, color = next(iter(custom_run_color.items()))
     return model, parse_run_color_group_key(key), color
 
 
 def _custom_run_colors(workspace):
-    return workspace._to_model().spec.section.custom_run_colors
+    return workspace._to_model().raw_spec["section"]["customRunColors"]
 
 
 def _capture_termwarns(monkeypatch):
@@ -1006,10 +1006,10 @@ def test_group_colors_serialize_path(groupby, group_colors, color, path):
         _workspace_with_group_colors(groupby=groupby, group_colors=group_colors)
     )
 
-    assert model.spec.section.run_sets[0].id
+    assert model.raw_spec["section"]["runSets"][0]["id"]
     assert actual_color == color
     assert parsed == {
-        "runset_id": model.spec.section.run_sets[0].id,
+        "runset_id": model.raw_spec["section"]["runSets"][0]["id"],
         "path": path,
     }
 
@@ -1086,7 +1086,9 @@ def test_group_colors_round_trip_from_model():
         "model",
         "pbt.workspace.value",
     ]
-    assert [group.name for group in model2.spec.section.run_sets[0].grouping] == [
+    assert [
+        group["name"] for group in model2.raw_spec["section"]["runSets"][0]["grouping"]
+    ] == [
         "group",
         "model.value",
         "pbt.workspace.value",
@@ -1095,14 +1097,17 @@ def test_group_colors_round_trip_from_model():
         "sweep_alpha": "#4E79A7",
         ws.GroupPath("sweep_alpha", "model_vit"): "#59A14F",
     }
-    assert model2.spec.section.custom_run_colors == model.spec.section.custom_run_colors
+    assert (
+        model2.raw_spec["section"]["customRunColors"]
+        == model.raw_spec["section"]["customRunColors"]
+    )
 
 
 def test_unknown_run_color_group_keys_round_trip_as_passthrough():
     workspace = _workspace_with_group_colors(groupby=[ws.Metric("group")])
     model = workspace._to_model()
     unknown_key = f"{RUN_COLOR_GROUP_KEY_PREFIX}not-json:also-not-json"
-    model.spec.section.custom_run_colors[unknown_key] = "#123456"
+    model.raw_spec["section"]["customRunColors"][unknown_key] = "#123456"
 
     workspace2 = ws.Workspace._from_model(model)
     model2 = workspace2._to_model()
@@ -1112,7 +1117,7 @@ def test_unknown_run_color_group_keys_round_trip_as_passthrough():
         workspace2.runset_settings._custom_run_colors_passthrough[unknown_key]
         == "#123456"
     )
-    assert model2.spec.section.custom_run_colors[unknown_key] == "#123456"
+    assert model2.raw_spec["section"]["customRunColors"][unknown_key] == "#123456"
 
 
 def test_run_display_name_auto_added_to_pinned():
@@ -1151,9 +1156,11 @@ def test_workspace_lineplot_metric_regex():
 
     # Test serialization to internal model - use_metric_regex should be auto-set
     model = workspace._to_model()
-    panel_config = model.spec.section.panel_bank_config.sections[0].panels[0].config
-    assert panel_config.metric_regex == "train/.*"
-    assert panel_config.use_metric_regex is True  # Auto-set internally
+    panel_config = model.raw_spec["section"]["panelBankConfig"]["sections"][0][
+        "panels"
+    ][0]["config"]
+    assert panel_config["metricRegex"] == "train/.*"
+    assert panel_config["useMetricRegex"] is True  # Auto-set internally
 
     # Test round-trip serialization
     workspace2 = ws.Workspace._from_model(model)
@@ -1178,7 +1185,7 @@ def test_baseline_and_pinned_runs_roundtrip():
     )
 
     model = workspace._to_model()
-    runset = model.spec.section.run_sets[0]
+    runset = model.raw_spec["section"]["runSets"][0]
 
     expected_baseline_gid = base64.b64encode(
         b"Run:v1:1mbku38n:test-project:test-entity"
@@ -1187,11 +1194,11 @@ def test_baseline_and_pinned_runs_roundtrip():
         base64.b64encode(b"Run:v1:1mbku38n:test-project:test-entity").decode(),
         base64.b64encode(b"Run:v1:2u1g3j1c:test-project:test-entity").decode(),
     ]
-    assert runset.baseline_run_id == expected_baseline_gid
-    assert runset.pinned_run_ids == expected_pinned_gids
+    assert runset["baselineRunId"] == expected_baseline_gid
+    assert runset["pinnedRunIds"] == expected_pinned_gids
 
     # Verify the camelCase keys land in the dumped spec JSON
-    dumped = model.spec.model_dump(by_alias=True, exclude_none=True)
+    dumped = model.raw_spec
     rs_dump = dumped["section"]["runSets"][0]
     assert rs_dump["baselineRunId"] == expected_baseline_gid
     assert rs_dump["pinnedRunIds"] == expected_pinned_gids
@@ -1215,8 +1222,8 @@ def test_pinned_runs_encoded_with_workspace_project_and_entity():
         runset_settings=ws.RunsetSettings(pinned_runs=["g0dpjzew"]),
     )
 
-    gid_a = ws_a._to_model().spec.section.run_sets[0].pinned_run_ids[0]
-    gid_b = ws_b._to_model().spec.section.run_sets[0].pinned_run_ids[0]
+    gid_a = ws_a._to_model().raw_spec["section"]["runSets"][0]["pinnedRunIds"][0]
+    gid_b = ws_b._to_model().raw_spec["section"]["runSets"][0]["pinnedRunIds"][0]
 
     assert gid_a != gid_b
     assert base64.b64decode(gid_a).decode() == "Run:v1:g0dpjzew:project-a:entity-a"
@@ -1256,7 +1263,7 @@ def test_encode_passthrough_for_already_encoded_gid():
         runset_settings=ws.RunsetSettings(pinned_runs=[legacy_gid]),
     )
 
-    pinned = workspace._to_model().spec.section.run_sets[0].pinned_run_ids
+    pinned = workspace._to_model().raw_spec["section"]["runSets"][0]["pinnedRunIds"]
     assert pinned == [legacy_gid]
 
 
@@ -1287,11 +1294,11 @@ def test_empty_baseline_and_pinned():
     )
 
     model = workspace._to_model()
-    runset = model.spec.section.run_sets[0]
-    assert runset.baseline_run_id is None
-    assert runset.pinned_run_ids is None
+    runset = model.raw_spec["section"]["runSets"][0]
+    assert "baselineRunId" not in runset
+    assert "pinnedRunIds" not in runset
 
-    dumped = model.spec.model_dump(by_alias=True, exclude_none=True)
+    dumped = model.raw_spec
     rs_dump = dumped["section"]["runSets"][0]
     assert "baselineRunId" not in rs_dump
     assert "pinnedRunIds" not in rs_dump
@@ -1328,7 +1335,7 @@ def test_cross_project_pinned_run_slash_form_roundtrip():
     )
 
     model = workspace._to_model()
-    gid = model.spec.section.run_sets[0].pinned_run_ids[0]
+    gid = model.raw_spec["section"]["runSets"][0]["pinnedRunIds"][0]
     assert base64.b64decode(gid).decode() == "Run:v1:abc1234:other-project:other-team"
 
     workspace2 = ws.Workspace._from_model(model)
@@ -1348,7 +1355,7 @@ def test_cross_project_pinned_run_runref_roundtrip():
     )
 
     model = workspace._to_model()
-    gid = model.spec.section.run_sets[0].pinned_run_ids[0]
+    gid = model.raw_spec["section"]["runSets"][0]["pinnedRunIds"][0]
     assert base64.b64decode(gid).decode() == "Run:v1:abc1234:other-project:other-team"
 
     workspace2 = ws.Workspace._from_model(model)
@@ -1372,7 +1379,7 @@ def test_pinned_runs_mixed_same_and_cross_project():
     )
 
     model = workspace._to_model()
-    gids = model.spec.section.run_sets[0].pinned_run_ids
+    gids = model.raw_spec["section"]["runSets"][0]["pinnedRunIds"]
     decoded = [base64.b64decode(g).decode() for g in gids]
     assert decoded == [
         "Run:v1:same-proj-slug:my-project:my-entity",
@@ -1399,7 +1406,7 @@ def test_runref_defaults_to_workspace_entity_project():
     )
 
     model = workspace._to_model()
-    gid = model.spec.section.run_sets[0].pinned_run_ids[0]
+    gid = model.raw_spec["section"]["runSets"][0]["pinnedRunIds"][0]
     assert base64.b64decode(gid).decode() == "Run:v1:abc1234:my-project:my-entity"
 
     workspace2 = ws.Workspace._from_model(model)
@@ -1428,10 +1435,10 @@ def test_baseline_run_cross_project_auto_added_to_pinned():
         runset_settings=rs_slash,
     )
     model = workspace._to_model()
-    runset = model.spec.section.run_sets[0]
+    runset = model.raw_spec["section"]["runSets"][0]
     expected_gid = base64.b64encode(b"Run:v1:abc1234:other-project:other-team").decode()
-    assert runset.baseline_run_id == expected_gid
-    assert runset.pinned_run_ids == [expected_gid]
+    assert runset["baselineRunId"] == expected_gid
+    assert runset["pinnedRunIds"] == [expected_gid]
 
     workspace2 = ws.Workspace._from_model(model)
     expected_ref = ws.RunRef(

@@ -245,11 +245,15 @@ def _edit_section_flag(workspace):
 
 
 def _edit_panel_title(workspace):
+    """The first line plot: a panel type the SDK models and that has a
+    title. (Assigning an attribute on an `UnknownPanel` empties it, a
+    reports-side bug outside this test's scope.)"""
     for i, section in enumerate(workspace.sections):
-        if section.panels:
-            section.panels[0].title = "renamed"
-            return [f".section.panelBankConfig.sections[{i}].panels[0]"]
-    pytest.skip("no panel to edit")
+        for j, panel in enumerate(section.panels):
+            if isinstance(panel, wr.LinePlot):
+                panel.title = "renamed"
+                return [f".section.panelBankConfig.sections[{i}].panels[{j}]"]
+    pytest.skip("no line plot to edit")
 
 
 def _edit_run_set_query(workspace):

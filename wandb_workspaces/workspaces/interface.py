@@ -276,6 +276,50 @@ def _read_settings(
         return fallback
 
 
+def _workspace_settings_from_legacy(
+    legacy: Dict[str, Any], **extra: Any
+) -> "WorkspaceSettings":
+    """The `WorkspaceSettings` a legacy `settings` block describes: the keys
+    the SDK models, read with the app's defaults for the ones it lacks. A
+    value the settings object cannot take (a setting stored in a shape it
+    does not expect) keeps the SDK from showing the settings, not from
+    loading the workspace: the save leaves them as stored anyway. `extra`
+    is the fields that come from elsewhere in the spec."""
+    x_axis = expr._convert_be_to_fe_metric_name(legacy.get("xAxis", "_step"))
+    point_viz_method: Literal["bucketing", "downsampling"]
+    pvm = legacy.get("pointVisualizationMethod")
+    if pvm in ("bucketing-gorilla", None):
+        point_viz_method = "bucketing"
+    elif pvm == "sampling":
+        point_viz_method = "downsampling"
+    else:
+        raise Exception(f"Unexpected value for {pvm=}")
+    values = dict(
+        x_axis=x_axis,
+        x_min=legacy.get("xAxisMin"),
+        x_max=legacy.get("xAxisMax"),
+        smoothing_type=legacy.get("smoothingType", "exponential"),
+        smoothing_weight=legacy.get("smoothingWeight", 0),
+        ignore_outliers=legacy.get("ignoreOutliers", False),
+        remove_legends_from_panels=legacy.get("suppressLegends") is not None,
+        tooltip_number_of_runs=legacy.get("tooltipNumberOfRuns") or "default",
+        tooltip_color_run_names=legacy.get("colorRunNames") is None,
+        max_runs=legacy.get("maxRuns") or 10,
+        point_visualization_method=point_viz_method,
+        **extra,
+    )
+    try:
+        return WorkspaceSettings(**values)
+    except ValidationError as e:
+        paths = [tuple(err["loc"]) for err in e.errors()]
+        wandb.termwarn(
+            f"Could not read {len(paths)} workspace setting(s) "
+            f"({_spec_edits.format_paths(paths)}); showing defaults for them. "
+            "They are kept as stored on save."
+        )
+        return WorkspaceSettings(**extra)
+
+
 def _key_to_string(key: expr.Key) -> str:
     return f"{key.section}:{key.name}"
 
@@ -1202,11 +1246,25 @@ class Workspace(Base):
 
     @classmethod
     def _from_model(cls, model: internal.View):
+        """The workspace a stored view record describes. `model.raw_spec` is
+        the spec as stored; the panel bank and the first run set are read
+        through the models shared with reports, the rest from the dict."""
+        if model.raw_spec is None:
+            raise ValueError("a view needs its spec before it can be loaded")
+        raw = model.raw_spec
+        raw_section = raw.get("section") or {}
+        raw_run_sets = raw_section.get("runSets") or []
+        runset_model = internal.Runset.model_validate(
+            raw_run_sets[0] if raw_run_sets else {}
+        )
+        panel_bank_config = internal.PanelBankConfig.model_validate(
+            raw_section.get("panelBankConfig") or {"sections": []}
+        )
+
         # construct configs from disjoint parts of settings
         run_settings = {}
         group_colors: Dict[object, object] = {}
         custom_run_colors_passthrough: Dict[str, object] = {}
-        runset_model = model.spec.section.run_sets[0]
 
         # With `root: 1` the tree lists the hidden runs; with `root: 0` it
         # lists the visible ones.
@@ -1219,7 +1277,7 @@ class Workspace(Base):
                 for child_id in item.children:
                     run_settings[child_id] = RunSettings(disabled=listed_runs_disabled)
 
-        custom_run_colors = model.spec.section.custom_run_colors
+        custom_run_colors = raw_section.get("customRunColors") or {}
         for k, v in custom_run_colors.items():
             if k == "ref":
                 continue
@@ -1244,15 +1302,9 @@ class Workspace(Base):
             else:
                 run_settings[id].color = color
 
-        regex_query = True if model.spec.section.run_sets[0].search.is_regex else False
+        regex_query = True if runset_model.search.is_regex else False
 
-        panel_bank_settings = model.spec.section.panel_bank_config.settings
-        if model.raw_spec is not None:
-            raw_section = model.raw_spec.get("section") or {}
-        else:
-            # A view built without the stored JSON: the internal model has
-            # the modern block as a dict, which is enough for the settings.
-            raw_section = {"workspaceSettings": model.spec.section.workspace_settings}
+        panel_bank_settings = panel_bank_config.settings
 
         # Workspace settings moved from the legacy `section.settings` to
         # `section.workspaceSettings`. Like the app, read the modern block
@@ -1264,70 +1316,27 @@ class Workspace(Base):
         }
         if workspace_settings_raw:
             legacy = _modern_settings.legacy_from_organized(workspace_settings_raw)
-            # Read below, with a guard: the app can store a transient 'pending'.
-            raw_auto_generate = legacy.pop("shouldAutoGeneratePanels", None)
-            auto_generate_panels = (
-                raw_auto_generate if isinstance(raw_auto_generate, bool) else None
-            )
-            section_settings = _read_settings(
-                internal.ViewspecSectionSettings, legacy, model.spec.section.settings
-            )
         elif raw_section.get("settings"):
             # The legacy block may hold the app's current keys too.
             legacy = _modern_settings.normalized_legacy(raw_section["settings"])
-            section_settings = _read_settings(
-                internal.ViewspecSectionSettings, legacy, model.spec.section.settings
-            )
-            auto_generate_panels = section_settings.should_auto_generate_panels
         else:
-            section_settings = model.spec.section.settings
-            auto_generate_panels = section_settings.should_auto_generate_panels
-        x_axis = expr._convert_be_to_fe_metric_name(section_settings.x_axis)
-        point_viz_method: Literal["bucketing", "downsampling"]
-        if (pvm := section_settings.point_visualization_method) == "bucketing-gorilla":
-            point_viz_method = "bucketing"
-        elif pvm == "sampling":
-            point_viz_method = "downsampling"
-        elif pvm is None:
-            point_viz_method = "bucketing"
-        else:
-            raise Exception(f"Unexpected value for {pvm=}")
-        remove_legends_from_panels = (
-            False if section_settings.suppress_legends is None else True
-        )
-        tooltip_number_of_runs = (
-            "default"
-            if section_settings.tooltip_number_of_runs is None
-            else section_settings.tooltip_number_of_runs
-        )
-        tooltip_color_run_names = (
-            True if section_settings.color_run_names is None else False
-        )
-        max_runs = (
-            10 if section_settings.max_runs is None else section_settings.max_runs
+            legacy = {}
+        # With a guard: the app can store a transient 'pending'.
+        raw_auto_generate = legacy.pop("shouldAutoGeneratePanels", None)
+        auto_generate_panels = (
+            raw_auto_generate if isinstance(raw_auto_generate, bool) else None
         )
         group_by_prefix: Literal["first", "last"] = (
             "last" if panel_bank_settings.auto_organize_prefix == 2 else "first"
         )
-
-        workspace_settings = WorkspaceSettings(
-            x_axis=x_axis,
-            x_min=section_settings.x_axis_min,
-            x_max=section_settings.x_axis_max,
-            smoothing_type=section_settings.smoothing_type,
-            smoothing_weight=section_settings.smoothing_weight,
-            ignore_outliers=section_settings.ignore_outliers,
-            remove_legends_from_panels=remove_legends_from_panels,
-            tooltip_number_of_runs=tooltip_number_of_runs,
-            tooltip_color_run_names=tooltip_color_run_names,
-            max_runs=max_runs,
-            point_visualization_method=point_viz_method,
+        workspace_settings = _workspace_settings_from_legacy(
+            legacy,
             sort_panels_alphabetically=panel_bank_settings.sort_alphabetically,
             group_by_prefix=group_by_prefix,
         )
 
         # Extract column settings from run_feed
-        run_feed = model.spec.section.run_sets[0].run_feed
+        run_feed = runset_model.run_feed
         # Only extract pinned_columns - visible_columns and column_order are derived from it
         pinned_columns = [
             col for col, is_pinned in run_feed.column_pinned.items() if is_pinned
@@ -1359,7 +1368,7 @@ class Workspace(Base):
                 Section._from_model(
                     s, raw_sections[i] if i < len(raw_sections) else None
                 )
-                for i, s in enumerate(model.spec.section.panel_bank_config.sections)
+                for i, s in enumerate(panel_bank_config.sections)
             ],
             settings=workspace_settings,
             runset_settings=RunsetSettings(
@@ -1391,7 +1400,6 @@ class Workspace(Base):
         obj._internal_updated_at = model.updated_at
         obj._stashed_filters_v2 = stashed_v2
         obj._stashed_filter_string = filter_string
-        panel_bank_config = model.spec.section.panel_bank_config
         obj._stashed_panel_config_overrides = panel_bank_config.panel_config_overrides
         obj._stashed_panel_placement_overrides = (
             panel_bank_config.panel_placement_overrides
@@ -1403,12 +1411,7 @@ class Workspace(Base):
         obj._loaded_run_disabled = {
             run_id: settings.disabled for run_id, settings in run_settings.items()
         }
-        if model.raw_spec is not None:
-            obj._set_loaded_spec(model.raw_spec)
-        else:
-            obj._set_loaded_spec(
-                model.spec.model_dump(by_alias=True, exclude_none=True)
-            )
+        obj._set_loaded_spec(raw)
         obj._bind_loaded()
         return obj
 
@@ -1534,6 +1537,24 @@ class Workspace(Base):
         )
 
     def _to_model(self) -> internal.View:
+        """The view record this workspace describes, with the rebuilt spec as
+        its `raw_spec`. A save builds the record itself and sends the spec
+        assembled from the owners; this is for round-trip checks."""
+        return internal.View(
+            entity=self.entity,
+            project=self.project,
+            display_name=self.name,
+            name=self._internal_name,
+            id=self._internal_id,
+            updated_at=self._internal_updated_at,
+            raw_spec=self._rebuilt_spec(),
+        )
+
+    def _section_spec(self) -> dict:
+        """The spec the SDK's objects describe, in the legacy shape the
+        shared internal models write: the panel bank, the run set and the
+        settings block as `section.settings`. `_rebuilt_spec` moves it to
+        the shape the app writes."""
         sections = self._sections_to_model()
         config_overrides, placement_overrides = self._reconciled_overrides()
 
@@ -1550,20 +1571,27 @@ class Workspace(Base):
             None if not self.settings.remove_legends_from_panels else True
         )
         color_run_names = None if self.settings.tooltip_color_run_names else False
-        internal_settings = internal.ViewspecSectionSettings(
-            x_axis=x_axis,
-            x_axis_min=self.settings.x_min,
-            x_axis_max=self.settings.x_max,
-            smoothing_type=self.settings.smoothing_type,
-            smoothing_weight=self.settings.smoothing_weight,
-            ignore_outliers=self.settings.ignore_outliers,
-            suppress_legends=suppress_legends,
-            tooltip_number_of_runs=self.settings.tooltip_number_of_runs,
-            color_run_names=color_run_names,
-            max_runs=self.settings.max_runs,
-            point_visualization_method=point_viz_method,
-            should_auto_generate_panels=self.auto_generate_panels,
-        )
+        # The legacy `settings` block, keys the app's migration reads; a
+        # None is left out, as an absent flag must stay absent.
+        legacy_settings = {
+            key: value
+            for key, value in {
+                "smoothingWeight": self.settings.smoothing_weight,
+                "smoothingType": self.settings.smoothing_type,
+                "xAxis": x_axis,
+                "ignoreOutliers": self.settings.ignore_outliers,
+                "useRunsTableGroupingInPanels": True,
+                "xAxisMin": self.settings.x_min,
+                "xAxisMax": self.settings.x_max,
+                "colorRunNames": color_run_names,
+                "maxRuns": self.settings.max_runs,
+                "pointVisualizationMethod": point_viz_method,
+                "suppressLegends": suppress_legends,
+                "tooltipNumberOfRuns": self.settings.tooltip_number_of_runs,
+                "shouldAutoGeneratePanels": self.auto_generate_panels,
+            }.items()
+            if value is not None
+        }
 
         # Convert list format (SDK) to dict format (backend) for columns
         # column_visible and column_pinned are the same (pinned columns are the only visible ones. We pass this for consistency but other columns will be visibile in the FE)
@@ -1609,73 +1637,66 @@ class Workspace(Base):
             },
         }
 
-        return internal.View(
-            entity=self.entity,
-            project=self.project,
-            display_name=self.name,
-            name=self._internal_name,
-            id=self._internal_id,
-            updated_at=self._internal_updated_at,
-            spec=internal.WorkspaceViewspec(
-                section=internal.ViewspecSection(
-                    panel_bank_config=internal.PanelBankConfig(
-                        state=1,  # TODO: What is this?
-                        settings=internal.PanelBankConfigSettings(
-                            sort_alphabetically=self.settings.sort_panels_alphabetically,
-                            auto_organize_prefix=auto_organize_prefix,
-                        ),
-                        sections=sections,
-                        panel_config_overrides=config_overrides,
-                        panel_placement_overrides=placement_overrides,
-                    ),
-                    panel_bank_section_config=internal.PanelBankSectionConfig(
-                        pinned=False
-                    ),
-                    settings=internal_settings,
-                    run_sets=[
-                        internal.Runset(
-                            id=runset_id,
-                            run_feed=internal.RunFeed(
-                                column_pinned=column_pinned_dict,
-                                column_visible=column_visible_dict,
-                                column_order=column_order,
-                                column_widths={},  # No column widths support
-                            ),
-                            search=internal.RunsetSearch(
-                                query=self.runset_settings.query,
-                                is_regex=is_regex,
-                            ),
-                            filters=filters_value,
-                            grouping=[
-                                _groupby_to_key(g) for g in self.runset_settings.groupby
-                            ],
-                            sort=internal.Sort(
-                                keys=[o.to_key() for o in self.runset_settings.order]
-                            ),
-                            selections=self._selections_to_model(),
-                            baseline_run_id=(
-                                _encode_pin(
-                                    self.runset_settings.baseline_run,
-                                    self.entity,
-                                    self.project,
-                                )
-                                if self.runset_settings.baseline_run
-                                else None
-                            ),
-                            pinned_run_ids=(
-                                [
-                                    _encode_pin(s, self.entity, self.project)
-                                    for s in self.runset_settings.pinned_runs
-                                ]
-                                if self.runset_settings.pinned_runs
-                                else None
-                            ),
-                        ),
-                    ],
-                    custom_run_colors=custom_run_colors,
-                ),
+        panel_bank_config = internal.PanelBankConfig(
+            state=1,  # TODO: What is this?
+            settings=internal.PanelBankConfigSettings(
+                sort_alphabetically=self.settings.sort_panels_alphabetically,
+                auto_organize_prefix=auto_organize_prefix,
+            ),
+            sections=sections,
+            panel_config_overrides=config_overrides,
+            panel_placement_overrides=placement_overrides,
+        )
+        run_set = internal.Runset(
+            id=runset_id,
+            run_feed=internal.RunFeed(
+                column_pinned=column_pinned_dict,
+                column_visible=column_visible_dict,
+                column_order=column_order,
+                column_widths={},  # No column widths support
+            ),
+            search=internal.RunsetSearch(
+                query=self.runset_settings.query,
+                is_regex=is_regex,
+            ),
+            filters=filters_value,
+            grouping=[_groupby_to_key(g) for g in self.runset_settings.groupby],
+            sort=internal.Sort(keys=[o.to_key() for o in self.runset_settings.order]),
+            selections=self._selections_to_model(),
+            baseline_run_id=(
+                _encode_pin(
+                    self.runset_settings.baseline_run,
+                    self.entity,
+                    self.project,
+                )
+                if self.runset_settings.baseline_run
+                else None
+            ),
+            pinned_run_ids=(
+                [
+                    _encode_pin(s, self.entity, self.project)
+                    for s in self.runset_settings.pinned_runs
+                ]
+                if self.runset_settings.pinned_runs
+                else None
             ),
         )
+        return {
+            "section": {
+                "panelBankConfig": panel_bank_config.model_dump(
+                    by_alias=True, exclude_none=True
+                ),
+                "panelBankSectionConfig": internal.PanelBankSectionConfig(
+                    pinned=False
+                ).model_dump(by_alias=True, exclude_none=True),
+                "customRunColors": custom_run_colors,
+                "name": "",
+                "runSets": [run_set.model_dump(by_alias=True, exclude_none=True)],
+                "settings": legacy_settings,
+                "openRunSet": 0,
+                "openViz": True,
+            }
+        }
 
     @classmethod
     def from_url(cls, url: str):
@@ -1702,18 +1723,29 @@ class Workspace(Base):
                 you loaded, or as your own last save, isn't detected.
         """
         self._warn_before_save()
-        view = self._to_model()
+        view = self._view_record()
 
         # If creating a new view with `ws.Workspace(...)`
         if not view.name:
             view.name = _view_names._generate_view_name()
 
-        view.raw_spec, pieces = self._spec_to_save(view)
+        view.raw_spec, pieces = self._spec_to_save()
         resp = _api.upsert_view2(view)
         self._set_saved_view(resp["upsertView"]["view"], view.raw_spec, pieces)
 
         wandb.termlog(f"View saved: {self.url}")
         return self
+
+    def _view_record(self) -> internal.View:
+        """The view record a save sends, without its spec."""
+        return internal.View(
+            entity=self.entity,
+            project=self.project,
+            display_name=self.name,
+            name=self._internal_name,
+            id=self._internal_id,
+            updated_at=self._internal_updated_at,
+        )
 
     def _warn_before_save(self) -> None:
         if self.settings.sort_panels_alphabetically:
@@ -1721,22 +1753,18 @@ class Workspace(Base):
                 "settings.sort_panels_alphabetically=True; this may change panel order from what is currently defined in sections!"
             )
 
-    def _rebuilt_spec(self, view: Optional[internal.View] = None) -> dict:
+    def _rebuilt_spec(self) -> dict:
         """The spec the SDK's objects describe, in the shape the app writes
         for hand-made content.
 
-        The internal models still write the legacy shapes, so this moves the
-        workspace settings into `workspaceSettings` and each section's into
-        `sectionSettings`, as the app's load would, and drops what the app
-        does not write: the default panel layout, `type` on sections, the
-        layout and settings of the two app-managed sections, and the root
-        keys the app only carries through from older specs.
+        The shared internal models still write the legacy shapes, so this
+        moves the workspace settings into `workspaceSettings` and each
+        section's into `sectionSettings`, as the app's load would, and drops
+        what the app does not write: the default panel layout, `type` on
+        sections, and the layout and settings of the two app-managed
+        sections.
         """
-        if view is None:
-            view = self._to_model()
-        spec = view.spec.model_dump(by_alias=True, exclude_none=True)
-        spec.pop("vizExpanded", None)
-        spec.pop("libraryExpanded", None)
+        spec = self._section_spec()
         section = spec["section"]
 
         legacy = section.pop("settings", None) or {}
@@ -1793,9 +1821,9 @@ class Workspace(Base):
         ]
         return (list(self.sections) if as_loaded else shown + hidden), synthesized
 
-    def _rebuilt_pieces(self, view: Optional[internal.View] = None) -> _Pieces:
+    def _rebuilt_pieces(self) -> _Pieces:
         """The rebuilt spec, sliced into what each owner describes."""
-        rebuilt = self._rebuilt_spec(view)
+        rebuilt = self._rebuilt_spec()
         section = rebuilt["section"]
         bank_sections = section["panelBankConfig"].pop("sections")
         run_sets = section.pop("runSets")
@@ -1813,12 +1841,12 @@ class Workspace(Base):
             sections.append((owner, dump, panels))
         return _Pieces(root=rebuilt, sections=sections, run_set=run_sets[0])
 
-    def _spec_to_save(self, view: internal.View) -> Tuple[dict, _Pieces]:
+    def _spec_to_save(self) -> Tuple[dict, _Pieces]:
         """`(spec, pieces)`: the spec to send, and what each owner described
         when it was built. For a loaded workspace every owner applies its own
         edits onto its own node, so fields the SDK does not model survive; for
         a new one the spec is what the objects describe."""
-        pieces = self._rebuilt_pieces(view)
+        pieces = self._rebuilt_pieces()
         if self._loaded_spec is None:
             spec = self._assembled_new(pieces)
         else:
@@ -2121,13 +2149,13 @@ class Workspace(Base):
             Workspace: The updated workspace with the saved internal name and ID.
         """
         self._warn_before_save()
-        view = self._to_model()
+        view = self._view_record()
 
         # Generate a new view name and ID
         view.name = _view_names._generate_view_name()
         view.id = ""
 
-        view.raw_spec, pieces = self._spec_to_save(view)
+        view.raw_spec, pieces = self._spec_to_save()
         resp = _api.upsert_view2(view)
         self._set_saved_view(resp["upsertView"]["view"], view.raw_spec, pieces)
 

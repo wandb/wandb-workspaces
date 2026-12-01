@@ -72,10 +72,8 @@ class FakeViewServer:
             if self.spec is not None:
                 spec_json = json.dumps(self.spec)
             else:
-                spec_json = (
-                    ws.Workspace(entity="ent", project="proj")
-                    ._to_model()
-                    .spec.model_dump_json(by_alias=True, exclude_none=True)
+                spec_json = json.dumps(
+                    ws.Workspace(entity="ent", project="proj")._rebuilt_spec()
                 )
             return {
                 "project": {

@@ -678,7 +678,7 @@ class TestV2DirectFilterRoundTrip:
         """v2 filter dict should be stored directly in runset.filters."""
         from copy import deepcopy
 
-        from wandb_workspaces.workspaces.internal import WorkspaceViewspec
+        from wandb_workspaces.workspaces.internal import Runset
 
         original_v2 = {
             "filterFormat": "filterV2",
@@ -711,18 +711,18 @@ class TestV2DirectFilterRoundTrip:
             }
         }
 
-        parsed_spec = WorkspaceViewspec.model_validate(spec_dict)
-        filters = parsed_spec.section.run_sets[0].filters
+        run_set = Runset.model_validate(spec_dict["section"]["runSets"][0])
+        filters = run_set.filters
         assert isinstance(filters, dict)
         assert filters["filterFormat"] == "filterV2"
         assert len(filters["filters"]) == 3
 
-        spec_out = parsed_spec.model_dump(by_alias=True, exclude_none=True)
-        assert spec_out["section"]["runSets"][0]["filters"] == original_v2
+        spec_out = run_set.model_dump(by_alias=True, exclude_none=True)
+        assert spec_out["filters"] == original_v2
 
     def test_legacy_filters_stored_as_model(self):
         """Legacy (non-v2) filters should be parsed into Filters model."""
-        from wandb_workspaces.workspaces.internal import WorkspaceViewspec
+        from wandb_workspaces.workspaces.internal import Runset
 
         spec_dict = {
             "section": {
@@ -753,8 +753,8 @@ class TestV2DirectFilterRoundTrip:
             }
         }
 
-        parsed_spec = WorkspaceViewspec.model_validate(spec_dict)
-        filters = parsed_spec.section.run_sets[0].filters
+        run_set = Runset.model_validate(spec_dict["section"]["runSets"][0])
+        filters = run_set.filters
         assert not isinstance(filters, dict)
         assert filters.op == "OR"
 

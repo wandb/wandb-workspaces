@@ -13,7 +13,7 @@ from ._view_names import (
     _internal_name_to_url_query_str,
     _url_query_str_to_internal_name,
 )
-from .internal import CLIENT_SPEC_VERSION, View, WorkspaceViewspec
+from .internal import CLIENT_SPEC_VERSION, View
 
 VIEW_SPEC_CONFLICT_STATUS = 409
 VIEW_SPEC_CONFLICT_MESSAGE = "workspace changed since you loaded it"
@@ -50,7 +50,6 @@ def fetch_view(entity: str, project: str, view_name: str) -> View:
             len(errors),
             _spec_edits.format_paths([path for path, _ in errors]),
         )
-    parsed_spec = WorkspaceViewspec.model_validate(raw_spec)
 
     return View(
         entity=entity,
@@ -58,7 +57,6 @@ def fetch_view(entity: str, project: str, view_name: str) -> View:
         display_name=display_name,
         name=view_name,
         id=id,
-        spec=parsed_spec,
         updated_at=view_dict.get("updatedAt"),
         raw_spec=raw_spec,
     )
@@ -130,10 +128,9 @@ def _execute_upsert(
 
 def upsert_view2(view: View) -> Dict[str, Any]:
     api = wandb.Api()
-    if view.raw_spec is not None:
-        spec_str = json.dumps(view.raw_spec)
-    else:
-        spec_str = view.spec.model_dump_json(by_alias=True, exclude_none=True)
+    if view.raw_spec is None:
+        raise ValueError("a view needs its spec before it can be saved")
+    spec_str = json.dumps(view.raw_spec)
 
     # Default: assume a new view being created, so no `id` yet
     variables = {
