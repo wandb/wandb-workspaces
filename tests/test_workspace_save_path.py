@@ -13,9 +13,9 @@ from .fake_view_server import (
     load_workspace,
     save_workspace,
 )
-from .spec_harness import SPECS_DIR, load_spec, minimal_spec, run_set
+from .spec_harness import SPEC_FIXTURES_DIR, load_spec, minimal_spec, run_set
 
-APP_SPEC = load_spec(SPECS_DIR / "app-panel-sandbox.json")
+APP_SPEC = load_spec(SPEC_FIXTURES_DIR / "app-panel-sandbox.json")
 
 MODERN_LINE_PLOT = {
     "xAxis": "_step",

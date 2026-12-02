@@ -1,6 +1,6 @@
 """Fetch-then-save every spec in the corpus and check nothing is lost.
 
-The committed specs in tests/specs/ stand for workspaces the app authored
+The spec fixtures in tests/spec_fixtures/ stand for workspaces the app authored
 today: each must itself pass the write contract, so a fixture cannot carry a
 key the app would not save. app-panel-sandbox.json is a workspace the app
 saved on Forge, with the root `vizExpanded` and `libraryExpanded` removed:
@@ -24,7 +24,7 @@ import pytest
 
 from .fake_view_server import fetch_then_save
 from .spec_harness import (
-    committed_specs,
+    spec_fixtures,
     corpus_root,
     corpus_specs,
     diff_specs,
@@ -33,8 +33,8 @@ from .spec_harness import (
 )
 
 
-def _committed():
-    return [pytest.param(p, id=p.stem) for p in committed_specs()]
+def _fixtures():
+    return [pytest.param(p, id=p.stem) for p in spec_fixtures()]
 
 
 def _corpus():
@@ -54,27 +54,27 @@ def _format_errors(errors):
     return "\n".join(f"{path}: {message}" for path, message in errors)
 
 
-@pytest.mark.parametrize("path", _committed())
-def test_committed_spec_is_one_the_app_would_save(path):
+@pytest.mark.parametrize("path", _fixtures())
+def test_spec_fixture_is_one_the_app_would_save(path):
     errors = write_errors(load_spec(path))
     assert not errors, _format_errors(errors)
 
 
-@pytest.mark.parametrize("path", _committed() + _corpus())
+@pytest.mark.parametrize("path", _fixtures() + _corpus())
 def test_unedited_save_loses_nothing(path):
     spec, saved = _saved(path)
     diff = diff_specs(spec, saved)
     assert diff.is_lossless, diff.summary()
 
 
-@pytest.mark.parametrize("path", _committed())
+@pytest.mark.parametrize("path", _fixtures())
 def test_unedited_save_adds_nothing(path):
     spec, saved = _saved(path)
     diff = diff_specs(spec, saved)
     assert not diff.added, diff.summary()
 
 
-@pytest.mark.parametrize("path", _committed())
+@pytest.mark.parametrize("path", _fixtures())
 def test_unedited_save_passes_the_write_contract(path):
     _, saved = _saved(path)
     errors = write_errors(saved)

@@ -5,7 +5,7 @@ it through the public API, saves it, and checks the spec the save sent. They
 only touch JSON in and JSON out, so they hold across a change of the internal
 models.
 
-The main fixture, tests/specs/unmodeled-fields.json, is hand-built from
+The main fixture, tests/spec_fixtures/unmodeled-fields.json, is hand-built from
 #156's: at each level (section, panel bank, a Media Browser panel, run set and
 run feed) it sets fields the SDK has no attribute for. It passes the view spec
 schema's write contract (packages/wandb-schemas in wandb/core, pinned in
@@ -33,7 +33,7 @@ import pytest
 import wandb_workspaces.workspaces as ws
 
 from .fake_view_server import fetch_then_save
-from .spec_harness import SPECS_DIR, load_spec, minimal_spec, run_set
+from .spec_harness import SPEC_FIXTURES_DIR, load_spec, minimal_spec, run_set
 
 # What `_get` returns for a path the spec does not have.
 MISSING = "<missing>"
@@ -58,7 +58,7 @@ def _as_json(value):
 
 # A workspace that sets fields the SDK has no attribute for. It is also in
 # the spec corpus that test_spec_corpus.py runs.
-LOADED_SPEC = load_spec(SPECS_DIR / "unmodeled-fields.json")
+LOADED_SPEC = load_spec(SPEC_FIXTURES_DIR / "unmodeled-fields.json")
 
 
 def _case(path):

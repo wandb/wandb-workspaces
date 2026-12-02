@@ -4,10 +4,10 @@ import copy
 
 from wandb_workspaces.workspaces import _contract
 
-from .spec_harness import SPECS_DIR, load_spec, minimal_spec
+from .spec_harness import SPEC_FIXTURES_DIR, load_spec, minimal_spec
 
-APP_SPEC = load_spec(SPECS_DIR / "app-panel-sandbox.json")
-UNMODELED_SPEC = load_spec(SPECS_DIR / "unmodeled-fields.json")
+APP_SPEC = load_spec(SPEC_FIXTURES_DIR / "app-panel-sandbox.json")
+UNMODELED_SPEC = load_spec(SPEC_FIXTURES_DIR / "unmodeled-fields.json")
 
 
 def test_a_spec_the_app_saved_passes_both_contracts():

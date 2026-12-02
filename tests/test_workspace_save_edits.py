@@ -25,8 +25,8 @@ from .fake_view_server import (
     save_workspace,
 )
 from .spec_harness import (
-    SPECS_DIR,
-    committed_specs,
+    SPEC_FIXTURES_DIR,
+    spec_fixtures,
     corpus_root,
     corpus_specs,
     diff_specs,
@@ -37,13 +37,13 @@ from .spec_harness import (
     write_errors,
 )
 
-APP_SPEC = load_spec(SPECS_DIR / "app-panel-sandbox.json")
+APP_SPEC = load_spec(SPEC_FIXTURES_DIR / "app-panel-sandbox.json")
 
 
 def _all_specs():
-    """The committed specs, and the corpus specs marked `corpus` so they
+    """The spec fixtures, and the corpus specs marked `corpus` so they
     run only with `SPEC_CORPUS` set (see test_spec_corpus.py)."""
-    params = [pytest.param(p, id=p.stem) for p in committed_specs()]
+    params = [pytest.param(p, id=p.stem) for p in spec_fixtures()]
     root = corpus_root()
     params += [
         pytest.param(p, id=f"corpus/{p.relative_to(root)}", marks=[pytest.mark.corpus])
@@ -325,7 +325,7 @@ def test_replacing_the_run_set_object_edits_the_loaded_run_set():
 def test_a_deep_copied_workspace_saves_like_the_original():
     """The copy saves as the original would: unedited, it sends the spec as
     loaded."""
-    spec = load_spec(SPECS_DIR / "unmodeled-fields.json")
+    spec = load_spec(SPEC_FIXTURES_DIR / "unmodeled-fields.json")
     server = FakeViewServer(spec=copy.deepcopy(spec))
     workspace = copy.deepcopy(load_workspace(server))
 

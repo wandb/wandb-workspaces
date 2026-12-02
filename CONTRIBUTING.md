@@ -150,7 +150,7 @@ A save starts from the spec as loaded and applies the user's edits onto it (`wan
 
 If a change makes a check fail that the SDK should pass, mark it `xfail(strict=True, raises=AssertionError)` with the reason, rather than loosening the check. When a later change fixes it, the test fails until its mark is removed, so each fix shows up in the diff.
 
-**Committed specs** live in `tests/specs/`. Each one must pass the write contract itself and must not identify a customer: build it by hand, or from a workspace of your own. Run `uv run pytest tests/test_spec_corpus.py` after adding one; the first test tells you if the write contract rejects it.
+**Spec fixtures** live in `tests/spec_fixtures/`. Each one must pass the write contract itself and must not identify a customer: build it by hand, or from a workspace of your own. Run `uv run pytest tests/test_spec_corpus.py` after adding one; the first test tells you if the write contract rejects it.
 
 **Checking a real workspace** is a read-only, in-memory operation. The report fetches the stored spec with your `wandb login` credentials for the URL's host, loads and saves it against a fake server, and prints what the save dropped, changed and added, plus any write-contract errors. Nothing is written back, and nothing is saved to disk:
 

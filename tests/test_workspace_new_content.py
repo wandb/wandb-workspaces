@@ -19,11 +19,11 @@ import wandb_workspaces.workspaces as ws
 from wandb_workspaces.expr import Config
 
 from .fake_view_server import FakeViewServer, fetch_then_save, save_workspace
-from .spec_harness import SPECS_DIR, load_spec, write_errors
+from .spec_harness import SPEC_FIXTURES_DIR, load_spec, write_errors
 
 HIDDEN_PANELS = "Hidden Panels"
 
-APP_SPEC = load_spec(SPECS_DIR / "app-panel-sandbox.json")
+APP_SPEC = load_spec(SPEC_FIXTURES_DIR / "app-panel-sandbox.json")
 
 
 def _line_plot(**kwargs):

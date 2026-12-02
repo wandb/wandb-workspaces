@@ -5,7 +5,7 @@
 the only shape a client may save. The schema is the copy pinned in
 wandb_workspaces/_viewspec/schema/ (see scripts/sync_schema.py).
 
-Specs come from `tests/specs/*.json`, which are committed and hold no customer
+Specs come from `tests/spec_fixtures/*.json`, which are committed and hold no customer
 data, and from the directory named by `SPEC_CORPUS`, which stays outside the
 repo.
 """
@@ -22,7 +22,7 @@ import jsonschema
 from wandb_workspaces._viewspec import SCHEMA_DIR
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-SPECS_DIR = pathlib.Path(__file__).resolve().parent / "specs"
+SPEC_FIXTURES_DIR = pathlib.Path(__file__).resolve().parent / "spec_fixtures"
 CORPUS_ENV = "SPEC_CORPUS"
 
 Path = Tuple[Any, ...]
@@ -164,8 +164,8 @@ def load_spec(path: pathlib.Path) -> Dict[str, Any]:
     return data
 
 
-def committed_specs() -> List[pathlib.Path]:
-    return sorted(SPECS_DIR.glob("*.json"))
+def spec_fixtures() -> List[pathlib.Path]:
+    return sorted(SPEC_FIXTURES_DIR.glob("*.json"))
 
 
 def corpus_root() -> Optional[pathlib.Path]:
@@ -188,5 +188,5 @@ def corpus_specs() -> List[pathlib.Path]:
 
 
 def all_specs() -> Iterator[pathlib.Path]:
-    yield from committed_specs()
+    yield from spec_fixtures()
     yield from corpus_specs()
