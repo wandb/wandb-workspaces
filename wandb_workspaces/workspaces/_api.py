@@ -1,4 +1,5 @@
 import json
+import logging
 from typing import Any, Dict, Optional
 
 import wandb
@@ -7,6 +8,7 @@ from wandb_workspaces._graphql import execute_graphql, get_app_url
 from wandb_workspaces.utils.validators import validate_spec_version
 from wandb_workspaces.workspaces.errors import ViewSpecConflictError
 
+from . import _contract, _spec_edits
 from ._view_names import (
     _internal_name_to_url_query_str,
     _url_query_str_to_internal_name,
@@ -15,6 +17,8 @@ from .internal import CLIENT_SPEC_VERSION, View, WorkspaceViewspec
 
 VIEW_SPEC_CONFLICT_STATUS = 409
 VIEW_SPEC_CONFLICT_MESSAGE = "workspace changed since you loaded it"
+
+logger = logging.getLogger(__name__)
 
 
 def app_url() -> str:
@@ -30,10 +34,23 @@ def fetch_view(entity: str, project: str, view_name: str) -> View:
 
     view_dict = get_view_dict(entity, project, view_query_view_name)
 
-    spec = view_dict["spec"]
+    raw_spec = json.loads(view_dict["spec"])
     display_name = view_dict["displayName"]
     id = view_dict["id"]
-    parsed_spec = WorkspaceViewspec.model_validate_json(spec)
+
+    # A stored spec outside the read contract still loads, as it does in the
+    # app; the SDK shows defaults for what it cannot read and sends the rest
+    # back as stored. Nothing for the user to act on, so this is a debug log.
+    errors = _contract.read_errors(raw_spec)
+    if errors:
+        logger.debug(
+            "Workspace %r differs from the view spec schema's read contract at "
+            "%d place(s): %s. Loading it anyway.",
+            display_name,
+            len(errors),
+            _spec_edits.format_paths([path for path, _ in errors]),
+        )
+    parsed_spec = WorkspaceViewspec.model_validate(raw_spec)
 
     return View(
         entity=entity,
@@ -43,6 +60,7 @@ def fetch_view(entity: str, project: str, view_name: str) -> View:
         id=id,
         spec=parsed_spec,
         updated_at=view_dict.get("updatedAt"),
+        raw_spec=raw_spec,
     )
 
 
@@ -112,7 +130,10 @@ def _execute_upsert(
 
 def upsert_view2(view: View) -> Dict[str, Any]:
     api = wandb.Api()
-    spec_str = view.spec.model_dump_json(by_alias=True, exclude_none=True)
+    if view.raw_spec is not None:
+        spec_str = json.dumps(view.raw_spec)
+    else:
+        spec_str = view.spec.model_dump_json(by_alias=True, exclude_none=True)
 
     # Default: assume a new view being created, so no `id` yet
     variables = {

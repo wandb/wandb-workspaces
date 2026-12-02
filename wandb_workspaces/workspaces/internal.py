@@ -44,7 +44,9 @@ class ViewspecSectionSettings(WorkspaceAPIBaseModel):
     x_axis_max: Optional[float] = None
     color_run_names: Optional[bool] = None
     max_runs: Optional[int] = None
-    point_visualization_method: Optional[PointVizMethod] = None
+    # A plain string, so a stored value the SDK does not know still loads; the
+    # public setting shows its default for it (see Workspace._from_model).
+    point_visualization_method: Optional[str] = None
     suppress_legends: Optional[bool] = None
     tooltip_number_of_runs: Optional[TooltipNumberOfRuns] = None
     # The app treats an absent value as True and auto-generates panels; only an
@@ -102,3 +104,6 @@ class View(WorkspaceAPIBaseModel):
     id: str
     spec: WorkspaceViewspec
     updated_at: Optional[str] = None
+    # The spec as JSON: what the server stored, on load, and what to send, on
+    # save. `spec` above only covers the fields the SDK models.
+    raw_spec: Optional[Dict[str, Any]] = None

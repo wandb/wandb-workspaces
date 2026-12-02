@@ -3,7 +3,7 @@
 `diff_specs` lists every JSON path a save dropped, added or changed, and
 `write_errors` checks a spec against the view spec schema's write contract,
 the only shape a client may save. The schema is the copy pinned in
-schema/viewspec/ (see scripts/sync_schema.py).
+wandb_workspaces/_viewspec/schema/ (see scripts/sync_schema.py).
 
 Specs come from `tests/specs/*.json`, which are committed and hold no customer
 data, and from the directory named by `SPEC_CORPUS`, which stays outside the
@@ -19,8 +19,9 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import jsonschema
 
+from wandb_workspaces._viewspec import SCHEMA_DIR
+
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-SCHEMA_DIR = REPO_ROOT / "schema" / "viewspec"
 SPECS_DIR = pathlib.Path(__file__).resolve().parent / "specs"
 CORPUS_ENV = "SPEC_CORPUS"
 
@@ -120,6 +121,37 @@ def write_errors(
     return sorted(
         (format_path(tuple(e.absolute_path)) or "$", e.message) for e in errors
     )
+
+
+def run_set(**overrides: Any) -> Dict[str, Any]:
+    """A run set with every field the read contract requires, so a hand-built
+    spec loads whether the SDK fills in defaults or validates against the
+    schema."""
+    config: Dict[str, Any] = {
+        "id": "rs1",
+        "filters": {"op": "OR", "filters": [{"op": "AND", "filters": []}]},
+        "grouping": [],
+        "selections": {"root": 1, "bounds": [], "tree": []},
+    }
+    config.update(overrides)
+    return config
+
+
+def minimal_spec(**section_overrides: Any) -> Dict[str, Any]:
+    """The smallest workspace spec the read contract accepts, with
+    `section_overrides` set on its section."""
+    section: Dict[str, Any] = {
+        "panelBankConfig": {"state": 1, "settings": {}, "sections": []},
+        "panelBankSectionConfig": {
+            "name": "Hidden Panels",
+            "isOpen": False,
+            "panels": [],
+        },
+        "customRunColors": {},
+        "runSets": [run_set()],
+    }
+    section.update(section_overrides)
+    return {"section": section}
 
 
 def load_spec(path: pathlib.Path) -> Dict[str, Any]:

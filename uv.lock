@@ -1325,6 +1325,7 @@ name = "wandb-workspaces"
 version = "0.4.13"
 source = { editable = "." }
 dependencies = [
+    { name = "jsonschema" },
     { name = "pydantic" },
     { name = "wandb" },
 ]
@@ -1332,7 +1333,6 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "coverage" },
-    { name = "jsonschema" },
     { name = "mypy" },
     { name = "numpy" },
     { name = "pandas" },
@@ -1346,6 +1346,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "jsonschema", specifier = ">=4.26.0,<5" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "wandb", specifier = ">=0.28.2" },
 ]
@@ -1354,7 +1355,6 @@ provides-extras = ["test", "data-generation"]
 [package.metadata.requires-dev]
 dev = [
     { name = "coverage", specifier = ">=7.5.3,<8" },
-    { name = "jsonschema", specifier = ">=4.26.0,<5" },
     { name = "mypy", specifier = ">=1.10.0" },
     { name = "numpy", specifier = ">=1.26.4,<2" },
     { name = "pandas", specifier = ">=2.2.2,<3" },

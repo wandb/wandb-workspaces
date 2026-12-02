@@ -1,0 +1,284 @@
+"""How the spec a save sends is assembled.
+
+For a workspace made in the SDK that is the rebuilt spec: what its objects
+describe, in the shape the app writes. For a loaded workspace it is the spec
+as loaded with the user's edits applied (`_spec_edits`), so everything the
+SDK does not model is sent back as it was stored. `spec_to_save` is the
+entry point; the rest are its steps, in the order it takes them.
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+
+import wandb
+
+from wandb_workspaces.reports.v2.internal import _generate_name
+
+from . import _contract, _fields_set, _modern_settings, _spec_edits, internal
+
+if TYPE_CHECKING:
+    from .interface import Workspace
+
+logger = logging.getLogger(__name__)
+
+# The app keeps the section that holds hidden panels last in every workspace.
+HIDDEN_PANELS = "Hidden Panels"
+
+# What a panel's `layout` dumps as when nobody set one. The app strips layout
+# from workspace panels on load, so a save does not write this default.
+DEFAULT_PANEL_LAYOUT = internal.Layout().model_dump(by_alias=True)
+
+
+def spec_to_save(workspace: Workspace, view: internal.View) -> Tuple[dict, dict]:
+    """`(rebuilt, spec)`: what the SDK's objects describe, and the spec to
+    send. For a loaded workspace that is the loaded spec with the user's
+    edits applied, so fields the SDK does not model survive; for a new one
+    it is the rebuilt spec."""
+    rebuilt = rebuilt_spec(workspace, view)
+    if workspace._loaded_spec is None or workspace._loaded_rebuild is None:
+        spec = rebuilt
+    else:
+        # An edit to a setting must write the whole modern block the app
+        # would migrate the stored legacy block to, not the SDK's dump of
+        # it: seed that block, apply the edits, and take the seed back
+        # out where no edit reached it.
+        loaded = copy.deepcopy(workspace._loaded_spec)
+        seeds = _modern_settings.seed_modern_blocks(loaded)
+        # The SDK models the first run set only; the others are sent as
+        # loaded.
+        other_run_sets = loaded["section"]["runSets"][1:]
+        del loaded["section"]["runSets"][1:]
+        spec = _spec_edits.apply_edits(
+            loaded,
+            workspace._loaded_rebuild,
+            rebuilt,
+            moved=loaded_items_by_id(workspace, loaded, rebuilt),
+            aliases={
+                ("__id__", copy_id): ("__id__", original_id)
+                for (original_id, _), copy_id in workspace._copy_ids.items()
+            },
+        )
+        if spec is loaded:
+            spec = dict(loaded)
+        _spec_edits.force_paths(spec, rebuilt, paths_set(workspace))
+        spec["section"] = {
+            **spec["section"],
+            "runSets": list(spec["section"]["runSets"]) + other_run_sets,
+        }
+        _modern_settings.unseed_untouched(spec, seeds)
+        mark_edited_auto_panels(workspace, spec)
+    warn_write_errors(workspace, spec)
+    return rebuilt, spec
+
+
+def rebuilt_spec(workspace: Workspace, view: Optional[internal.View] = None) -> dict:
+    """The spec the SDK's objects describe, in the shape the app writes
+    for hand-made content.
+
+    The internal models still write the legacy shapes, so this moves the
+    workspace settings into `workspaceSettings` and each section's into
+    `sectionSettings`, as the app's load would, and drops what the app
+    does not write: the default panel layout, `type` on sections, the
+    layout and settings of the two app-managed sections, and the root
+    keys the app only carries through from older specs.
+    """
+    if view is None:
+        view = workspace._to_model()
+    spec = view.spec.model_dump(by_alias=True, exclude_none=True)
+    spec.pop("vizExpanded", None)
+    spec.pop("libraryExpanded", None)
+    section = spec["section"]
+
+    legacy = section.pop("settings", None) or {}
+    auto_generate = legacy.pop("shouldAutoGeneratePanels", None)
+    organized = _modern_settings.organized_from_legacy(
+        {**section["panelBankConfig"]["settings"], **legacy}
+    )
+    if auto_generate is not None:
+        organized["shouldAutoGeneratePanels"] = auto_generate
+    if organized:
+        section["workspaceSettings"] = organized
+
+    app_managed = [section["panelBankSectionConfig"]]
+    for bank_section in section["panelBankConfig"]["sections"]:
+        bank_section.pop("type", None)
+        if bank_section.get("__id__") == workspace._hidden_panels_id:
+            app_managed.append(bank_section)
+            continue
+        legacy = bank_section.pop("localPanelSettings", None)
+        if legacy:
+            bank_section["sectionSettings"] = _modern_settings.organized_from_legacy(
+                legacy
+            )
+        for panel in bank_section["panels"]:
+            if panel.get("layout") == DEFAULT_PANEL_LAYOUT:
+                del panel["layout"]
+    for bank_section in app_managed:
+        for key in ("type", "flowConfig", "localPanelSettings"):
+            bank_section.pop(key, None)
+    give_copies_their_own_id(workspace, section["panelBankConfig"]["sections"])
+    return spec
+
+
+def section_order(workspace: Workspace) -> List[int]:
+    """The order a save writes `sections` in, as indexes into the list.
+
+    The app keeps Hidden Panels last, so that is where it goes whenever
+    the user added, removed or reordered sections. A list left as loaded
+    keeps the stored order, Hidden Panels wherever it was, so an edit
+    elsewhere does not move sections about."""
+    sections = workspace.sections
+    if [s._ensure_id() for s in sections] == workspace._loaded_section_ids:
+        return list(workspace._loaded_section_order)
+    indexes = range(len(sections))
+    return [i for i in indexes if sections[i].name != HIDDEN_PANELS] + [
+        i for i in indexes if sections[i].name == HIDDEN_PANELS
+    ]
+
+
+def give_copies_their_own_id(workspace: Workspace, bank_sections: List[dict]) -> None:
+    """A deep-copied section or panel, or the same object listed twice,
+    would share its original's `__id__`, which the app and the save key
+    on. The first keeps the id; each later one gets its own, kept in
+    `_copy_ids` so it is the same on every save."""
+    seen: Dict[str, int] = {}
+    for bank_section in bank_sections:
+        for node in [bank_section, *bank_section.get("panels", [])]:
+            node_id = node.get("__id__")
+            if not isinstance(node_id, str) or not node_id:
+                continue
+            earlier = seen.get(node_id, 0)
+            seen[node_id] = earlier + 1
+            if earlier:
+                key = (node_id, earlier)
+                if key not in workspace._copy_ids:
+                    workspace._copy_ids[key] = _generate_name()
+                node["__id__"] = workspace._copy_ids[key]
+
+
+def loaded_items_by_id(
+    workspace: Workspace, loaded: dict, rebuilt: dict
+) -> _spec_edits.Moved:
+    """Each loaded section and panel by id, so a panel moved to another
+    section is still matched to the panel it was loaded as, and a copy
+    starts from what it was copied from (see `_spec_edits.moved_items`)."""
+
+    def sections(spec: dict) -> List[dict]:
+        return spec["section"]["panelBankConfig"]["sections"]
+
+    before_sections = sections(workspace._loaded_rebuild or {})
+    before_by_id = {s.get("__id__"): s for s in before_sections}
+    loaded_lists = [sections(loaded)]
+    before_lists = [before_sections]
+    for loaded_section in sections(loaded):
+        before = before_by_id.get(loaded_section.get("__id__"))
+        if before is not None:
+            loaded_lists.append(loaded_section.get("panels") or [])
+            before_lists.append(before.get("panels") or [])
+    after_lists = [sections(rebuilt)]
+    after_lists += [s.get("panels") or [] for s in sections(rebuilt)]
+    return _spec_edits.moved_items(loaded_lists, before_lists, after_lists)
+
+
+def paths_set(workspace: Workspace) -> List[Tuple[Any, ...]]:
+    """Where the scalar fields the user set since load land in the spec.
+    A save writes those whether or not their value moved, so a field set
+    to the SDK's default is written when the loaded spec lacks the key."""
+    own = _fields_set.fields_set(workspace)
+    paths = _fields_set.paths_set(workspace.settings, whole="settings" in own)
+    paths += _fields_set.paths_set(
+        workspace.runset_settings,
+        whole="runset_settings" in own,
+        prefix=("section", "runSets", 0),
+    )
+    # The rebuilt sections are in `section_order`.
+    for position, index in enumerate(section_order(workspace)):
+        section = workspace.sections[index]
+        prefix = ("section", "panelBankConfig", "sections", position)
+        own = _fields_set.fields_set(section)
+        paths += _fields_set.paths_set(section, prefix=prefix)
+        paths += _fields_set.paths_set(
+            section.layout_settings,
+            whole="layout_settings" in own,
+            prefix=prefix,
+        )
+        paths += _fields_set.paths_set(
+            section.panel_settings,
+            whole="panel_settings" in own,
+            prefix=prefix,
+        )
+    return paths
+
+
+def tracked_objects(workspace: Workspace) -> List[Any]:
+    """Every object whose set fields are recorded (see _fields_set)."""
+    objects: List[Any] = [workspace, workspace.settings, workspace.runset_settings]
+    for section in workspace.sections:
+        objects += [section, section.layout_settings, section.panel_settings]
+    return objects
+
+
+def mark_edited_auto_panels(workspace: Workspace, spec: dict) -> None:
+    """In a section the app fills itself (`isPanelsAuto: true`), the
+    app's own save keeps only panels marked `isAuto: false` and
+    regenerates the rest, so an edit to a loaded auto panel would be
+    lost. Mark such a panel custom in the spec to send. A panel sent as
+    loaded is left alone, so saving again changes nothing. (A new panel
+    is marked when it is built; see `Section._to_model`.)"""
+    loaded_section = (workspace._loaded_spec or {}).get("section") or {}
+    loaded_sections = {
+        s.get("__id__") or s.get("name"): s
+        for s in (loaded_section.get("panelBankConfig") or {}).get("sections") or []
+        if isinstance(s, dict)
+    }
+    for section in spec["section"]["panelBankConfig"]["sections"]:
+        if section.get("isPanelsAuto") is not True:
+            continue
+        loaded = loaded_sections.get(section.get("__id__") or section.get("name"))
+        loaded_panels = {
+            p.get("__id__"): p
+            for p in (loaded or {}).get("panels") or []
+            if isinstance(p, dict)
+        }
+        panels = section.get("panels") or []
+        for i, panel in enumerate(panels):
+            if not isinstance(panel, dict) or panel.get("isAuto") is not None:
+                continue
+            if panel != loaded_panels.get(panel.get("__id__")):
+                panels[i] = {**panel, "isAuto": False}
+
+
+def warn_write_errors(workspace: Workspace, spec: dict) -> None:
+    """Check `spec` against the write contract. Keys carried over from
+    the loaded spec are sent as they were, as the app does, and the
+    server rewrites them; there is nothing for the user to do about
+    them, so they are a debug log. A key the SDK produced itself that
+    fails the contract is an SDK bug, and is warned about."""
+    errors = _contract.write_errors(spec)
+    if not errors:
+        return
+    carried, produced = [], []
+    for path, _ in errors:
+        found, value = _spec_edits.value_at(spec, path)
+        loaded_found, loaded_value = _spec_edits.value_at(
+            workspace._loaded_spec or {}, path
+        )
+        if found and loaded_found and value == loaded_value:
+            carried.append(path)
+        else:
+            produced.append(path)
+    if produced:
+        wandb.termwarn(
+            f"The saved spec differs from the view spec schema's write contract "
+            f"at {len(produced)} place(s): {_spec_edits.format_paths(produced)}."
+        )
+    if carried:
+        logger.debug(
+            "%d field(s) loaded with this workspace are outside the view spec "
+            "schema's write contract and were sent back as loaded: %s",
+            len(carried),
+            _spec_edits.format_paths(carried),
+        )
