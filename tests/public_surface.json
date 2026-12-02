@@ -258,11 +258,7 @@
     ]
   },
   "ViewSpecConflictError": {
-    "attributes": [
-      "add_note",
-      "args",
-      "with_traceback"
-    ],
+    "attributes": [],
     "parameters": []
   },
   "Workspace": {

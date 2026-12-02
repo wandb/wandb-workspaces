@@ -42,6 +42,19 @@ def _is_public(name: str) -> bool:
     return not name.startswith("_")
 
 
+def _attributes(cls: type) -> List[str]:
+    """The public attributes of `cls`, leaving out those it only inherits
+    from a builtin such as `Exception`: those belong to the Python version
+    (`add_note` arrived in 3.11), not to this package."""
+    names = {
+        name
+        for klass in cls.__mro__
+        if klass.__module__ != "builtins"
+        for name in vars(klass)
+    }
+    return sorted(filter(_is_public, names))
+
+
 def public_surface() -> Dict[str, Any]:
     modules = [
         module.name
@@ -58,7 +71,7 @@ def public_surface() -> Dict[str, Any]:
         if inspect.isclass(obj):
             entry: Dict[str, Any] = {
                 "parameters": _parameters(obj),
-                "attributes": sorted(filter(_is_public, dir(obj))),
+                "attributes": _attributes(obj),
             }
             if dataclasses.is_dataclass(obj):
                 entry["fields"] = [
