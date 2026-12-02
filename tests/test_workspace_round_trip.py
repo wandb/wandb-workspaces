@@ -21,8 +21,7 @@ them, so keeping them is not frontend behavior.
 
 A save starts from the loaded spec and applies the user's edits onto it
 (wandb_workspaces/workspaces/_spec_edits.py), so every field below survives
-whether or not the SDK models it. Before that change, main dropped or rewrote
-31 of them.
+whether or not the SDK models it.
 """
 
 import copy
