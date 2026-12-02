@@ -481,3 +481,26 @@ def test_a_spec_outside_the_read_contract_still_loads_without_a_warning(
     assert not [w for w in warnings if "schema" in w]
     [record] = [r for r in caplog.records if "read contract" in r.getMessage()]
     assert "selections" in record.getMessage()
+
+
+def test_the_read_contract_is_not_checked_on_load_unless_debug_logging_is_on(
+    monkeypatch, caplog
+):
+    """The check's result only ever goes to the debug log, and it visits
+    every value in the spec, so a load does not run it for nobody to see."""
+    from wandb_workspaces.workspaces import _contract
+
+    checked = []
+    real = _contract.read_errors
+    monkeypatch.setattr(
+        _contract, "read_errors", lambda spec: checked.append(1) or real(spec)
+    )
+    server = FakeViewServer(spec=copy.deepcopy(APP_SPEC))
+
+    with caplog.at_level("INFO", logger="wandb_workspaces.workspaces"):
+        load_workspace(server)
+    assert checked == []
+
+    with caplog.at_level("DEBUG", logger="wandb_workspaces.workspaces"):
+        load_workspace(server)
+    assert checked == [1]

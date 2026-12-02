@@ -40,8 +40,12 @@ def fetch_view(entity: str, project: str, view_name: str) -> View:
 
     # A stored spec outside the read contract still loads, as it does in the
     # app; the SDK shows defaults for what it cannot read and sends the rest
-    # back as stored. Nothing for the user to act on, so this is a debug log.
-    errors = _contract.read_errors(raw_spec)
+    # back as stored. Nothing for the user to act on, so this is a debug log,
+    # and the check, which visits every value in the spec, is only run when
+    # that log is on.
+    errors = (
+        _contract.read_errors(raw_spec) if logger.isEnabledFor(logging.DEBUG) else []
+    )
     if errors:
         logger.debug(
             "Workspace %r differs from the view spec schema's read contract at "
