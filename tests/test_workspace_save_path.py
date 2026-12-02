@@ -74,6 +74,31 @@ def test_editing_legacy_workspace_settings_writes_the_modern_block():
     assert saved["section"]["settings"] == legacy
 
 
+def test_a_stored_setting_with_no_place_in_the_modern_block_stays_where_it_was(
+    monkeypatch,
+):
+    """The panel bank's settings can hold a key the modern block has no
+    place for, such as the old `toggleRunAggregation`. An edit writes the
+    modern block without it, leaves it where it was stored, and so warns
+    about nothing."""
+    warnings = capture_termwarns(monkeypatch)
+    spec = minimal_spec(settings={"xAxis": "_step"})
+    bank_settings = {"showEmptySections": False, "toggleRunAggregation": True}
+    spec["section"]["panelBankConfig"]["settings"] = dict(bank_settings)
+    server = FakeViewServer(spec=spec)
+    workspace = load_workspace(server)
+    workspace.settings.smoothing_weight = 7
+    save_workspace(server, workspace)
+    [saved] = server.saved_specs()
+
+    assert saved["section"]["workspaceSettings"] == {
+        "showEmptySections": False,
+        "linePlot": {"xAxis": "_step", "smoothingWeight": 7},
+    }
+    assert saved["section"]["panelBankConfig"]["settings"] == bank_settings
+    assert not [w for w in warnings if "schema" in w]
+
+
 def test_legacy_settings_the_sdk_does_not_model_survive_an_edit():
     """The modern block is built from the stored legacy block, so a key the
     SDK has no attribute for moves with the rest, and a current key stored
@@ -362,28 +387,82 @@ def test_keys_the_write_contract_rejects_are_sent_as_loaded_without_a_warning(
         saved = fetch_then_save(spec)
 
     assert saved["vizExpanded"] is False
-    assert not [w for w in warnings if "write contract" in w]
+    assert not [w for w in warnings if "schema" in w]
     [record] = [r for r in caplog.records if "write contract" in r.getMessage()]
     assert ".vizExpanded" in record.getMessage()
 
 
-def test_a_key_the_sdk_produces_outside_the_write_contract_is_warned_about(
-    monkeypatch,
+def test_values_a_save_writes_outside_the_write_contract_are_warned_about(
+    monkeypatch, caplog
 ):
-    """A new panel whose model writes a key the contract rejects is the
-    SDK's own doing, so that one is a warning."""
+    """A new panel whose model writes keys the contract rejects was not
+    carried from a stored spec, so it is a warning. The warning names the
+    section and panel as the user knows them, gives the reason for each
+    value, and does not say whose fault it is: the check cannot tell."""
     import wandb_workspaces.reports.v2 as wr
 
     warnings = capture_termwarns(monkeypatch)
     workspace = ws.Workspace(
         entity="ent",
         project="proj",
-        sections=[ws.Section(name="S", panels=[wr.ParameterImportancePlot()])],
+        sections=[ws.Section(name="Charts", panels=[wr.ParameterImportancePlot()])],
     )
-    save_workspace(FakeViewServer(), workspace)
+    with caplog.at_level("DEBUG", logger="wandb_workspaces.workspaces"):
+        save_workspace(FakeViewServer(), workspace)
 
-    [warning] = [w for w in warnings if "write contract" in w]
-    assert "columnOrder" in warning or "config" in warning
+    [warning] = [w for w in warnings if "schema" in w]
+    lines = warning.splitlines()
+    assert lines[0] == (
+        "5 values in the saved workspace do not match the view spec schema"
+    )
+    assert lines[1].startswith("this SDK version checks against (wandb-workspaces ")
+    assert lines[3:9] == [
+        'Section "Charts", panel 1 (Parameter Importance):',
+        "  config.columnOrder: not in the schema",
+        "  config.columnWidths: not in the schema",
+        "  config.columnsPinned: not in the schema",
+        "  config.onlyShowSelected: not in the schema",
+        "  config.pageSize: not in the schema",
+    ]
+    assert lines[-1] == _save.ISSUES_URL
+    assert "bug" not in warning
+    [record] = [r for r in caplog.records if "by path" in r.getMessage()]
+    assert (
+        ".section.panelBankConfig.sections[0].panels[0].config.columnOrder"
+        in record.getMessage()
+    )
+
+
+def test_the_warning_for_one_value_is_worded_for_one():
+    spec = minimal_spec()
+    spec["section"]["runSets"][0]["stray"] = 1
+    error = (("section", "runSets", 0, "stray"), "not in the schema")
+
+    lines = _save.write_warning(spec, [error]).splitlines()
+
+    assert lines[0] == (
+        "1 value in the saved workspace does not match the view spec schema"
+    )
+    assert lines[3:5] == ["Run set 1:", "  stray: not in the schema"]
+
+
+def test_a_save_the_server_refuses_does_not_warn_about_the_schema(monkeypatch):
+    """The warning is about the saved workspace, so it is only shown once
+    the server has accepted the spec."""
+    import pytest
+
+    import wandb_workspaces.reports.v2 as wr
+
+    warnings = capture_termwarns(monkeypatch)
+    workspace = ws.Workspace(
+        entity="ent",
+        project="proj",
+        sections=[ws.Section(name="Charts", panels=[wr.ParameterImportancePlot()])],
+    )
+    with pytest.raises(RuntimeError):
+        save_workspace(FakeViewServer(upsert_error=RuntimeError("refused")), workspace)
+
+    assert not [w for w in warnings if "schema" in w]
 
 
 def test_a_spec_outside_the_read_contract_still_loads_without_a_warning(
@@ -399,6 +478,6 @@ def test_a_spec_outside_the_read_contract_still_loads_without_a_warning(
         workspace = load_workspace(FakeViewServer(spec=spec))
 
     assert isinstance(workspace, ws.Workspace)
-    assert not [w for w in warnings if "read contract" in w]
+    assert not [w for w in warnings if "schema" in w]
     [record] = [r for r in caplog.records if "read contract" in r.getMessage()]
     assert "selections" in record.getMessage()

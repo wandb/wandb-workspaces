@@ -1588,6 +1588,7 @@ class Workspace(Base):
 
         rebuilt, view.raw_spec = _save.spec_to_save(self, view)
         resp = _api.upsert_view2(view)
+        _save.warn_write_errors(self, view.raw_spec)
         self._set_saved_view(resp["upsertView"]["view"], view.raw_spec, rebuilt)
 
         wandb.termlog(f"View saved: {self.url}")
@@ -1630,6 +1631,7 @@ class Workspace(Base):
 
         rebuilt, view.raw_spec = _save.spec_to_save(self, view)
         resp = _api.upsert_view2(view)
+        _save.warn_write_errors(self, view.raw_spec)
         self._set_saved_view(resp["upsertView"]["view"], view.raw_spec, rebuilt)
 
         wandb.termlog(f"View saved: {self.url}")

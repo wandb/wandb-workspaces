@@ -45,10 +45,10 @@ def fetch_view(entity: str, project: str, view_name: str) -> View:
     if errors:
         logger.debug(
             "Workspace %r differs from the view spec schema's read contract at "
-            "%d place(s): %s. Loading it anyway.",
+            "%d place(s). Loading it anyway:\n%s",
             display_name,
             len(errors),
-            _spec_edits.format_paths([path for path, _ in errors]),
+            _spec_edits.format_path_lines([path for path, _ in errors]),
         )
     parsed_spec = WorkspaceViewspec.model_validate(raw_spec)
 

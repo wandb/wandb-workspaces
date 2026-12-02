@@ -10,6 +10,7 @@ entry point; the rest are its steps, in the order it takes them.
 from __future__ import annotations
 
 import copy
+import importlib.metadata
 import logging
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
@@ -23,6 +24,9 @@ if TYPE_CHECKING:
     from .interface import Workspace
 
 logger = logging.getLogger(__name__)
+
+# Where a user can report a warning about the spec a save wrote.
+ISSUES_URL = "https://github.com/wandb/wandb-workspaces/issues"
 
 # The app keeps the section that holds hidden panels last in every workspace.
 HIDDEN_PANELS = "Hidden Panels"
@@ -70,7 +74,6 @@ def spec_to_save(workspace: Workspace, view: internal.View) -> Tuple[dict, dict]
         }
         _modern_settings.unseed_untouched(spec, seeds)
         mark_edited_auto_panels(workspace, spec)
-    warn_write_errors(workspace, spec)
     return rebuilt, spec
 
 
@@ -252,16 +255,22 @@ def mark_edited_auto_panels(workspace: Workspace, spec: dict) -> None:
 
 
 def warn_write_errors(workspace: Workspace, spec: dict) -> None:
-    """Check `spec` against the write contract. Keys carried over from
+    """Check `spec`, the spec a save has just sent, against the write
+    contract. `save()` calls this once the server has accepted the spec and
+    before the workspace takes it as its loaded spec. Keys carried over from
     the loaded spec are sent as they were, as the app does, and the
     server rewrites them; there is nothing for the user to do about
-    them, so they are a debug log. A key the SDK produced itself that
-    fails the contract is an SDK bug, and is warned about."""
+    them, so they are a debug log. A value this save wrote that fails
+    the contract is warned about. The check cannot tell why it fails:
+    the SDK may write something the app does not use, the pinned schema
+    may be behind the app, or the user may have passed the value in. So
+    the warning says what was found and where, and blames nothing."""
     errors = _contract.write_errors(spec)
     if not errors:
         return
     carried, produced = [], []
-    for path, _ in errors:
+    for error in errors:
+        path = error[0]
         found, value = _spec_edits.value_at(spec, path)
         loaded_found, loaded_value = _spec_edits.value_at(
             workspace._loaded_spec or {}, path
@@ -269,16 +278,40 @@ def warn_write_errors(workspace: Workspace, spec: dict) -> None:
         if found and loaded_found and value == loaded_value:
             carried.append(path)
         else:
-            produced.append(path)
+            produced.append(error)
     if produced:
-        wandb.termwarn(
-            f"The saved spec differs from the view spec schema's write contract "
-            f"at {len(produced)} place(s): {_spec_edits.format_paths(produced)}."
+        wandb.termwarn(write_warning(spec, produced))
+        logger.debug(
+            "The values this save wrote outside the view spec schema's write "
+            "contract, by path:\n%s",
+            _spec_edits.format_path_lines([path for path, _ in produced], limit=50),
         )
     if carried:
         logger.debug(
             "%d field(s) loaded with this workspace are outside the view spec "
-            "schema's write contract and were sent back as loaded: %s",
+            "schema's write contract and were sent back as loaded:\n%s",
             len(carried),
-            _spec_edits.format_paths(carried),
+            _spec_edits.format_path_lines(carried),
         )
+
+
+def write_warning(spec: dict, produced: List[_contract.ContractError]) -> str:
+    """What the user is told about the values a save wrote that the write
+    contract rejects. It is shown once the server has accepted the spec,
+    just before the SDK's own "View saved" line."""
+    one = len(produced) == 1
+    return (
+        f"{len(produced)} value{'' if one else 's'} in the saved workspace "
+        f"{'does' if one else 'do'} not match the view spec schema\n"
+        f"this SDK version checks against (wandb-workspaces {_sdk_version()}).\n\n"
+        f"{_contract.describe(spec, produced)}\n\n"
+        f"If the workspace looks wrong in the app, please report this "
+        f"message:\n{ISSUES_URL}"
+    )
+
+
+def _sdk_version() -> str:
+    try:
+        return importlib.metadata.version("wandb-workspaces")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown version"

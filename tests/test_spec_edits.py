@@ -1,6 +1,10 @@
 """Applying a workspace's edits onto the spec it was loaded from."""
 
-from wandb_workspaces.workspaces._spec_edits import apply_edits, value_at
+from wandb_workspaces.workspaces._spec_edits import (
+    apply_edits,
+    format_path_lines,
+    value_at,
+)
 
 LOADED = {
     "section": {
@@ -162,3 +166,11 @@ def test_value_at_finds_a_path_or_reports_it_missing():
     assert value_at(spec, ("panels", 0, "config", "x")) == (True, 1)
     assert value_at(spec, ("panels", 0, "config", "missing")) == (False, None)
     assert value_at(spec, ("panels", 3)) == (False, None)
+
+
+def test_format_path_lines_puts_each_path_on_its_own_line():
+    paths = [("section", "runSets", 0, "id"), ("vizExpanded",), ("a",)]
+
+    assert format_path_lines(paths, limit=2) == (
+        "  .section.runSets[0].id\n  .vizExpanded\n  and 1 more"
+    )

@@ -289,3 +289,11 @@ def format_paths(paths: List[Tuple[Any, ...]], limit: int = 5) -> str:
     if len(paths) > limit:
         shown += f" and {len(paths) - limit} more"
     return shown
+
+
+def format_path_lines(paths: List[Tuple[Any, ...]], limit: int = 5) -> str:
+    """`paths` one per line, indented, to follow a line that ends in a colon."""
+    lines = [f"  {json_path(p)}" for p in paths[:limit]]
+    if len(paths) > limit:
+        lines.append(f"  and {len(paths) - limit} more")
+    return "\n".join(lines)

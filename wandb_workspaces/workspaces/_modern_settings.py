@@ -22,7 +22,9 @@ seed back out wherever no edit reached it, so an unedited save sends the
 spec as loaded.
 """
 
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, FrozenSet, List, Tuple
+
+from wandb_workspaces import _viewspec
 
 # The keys of the app's `LinePlotSettings` type (types.ts next to
 # migrateSettings.ts in wandb/core). The app's migration moves a shorter
@@ -137,6 +139,25 @@ def has_settings(modern: Any) -> bool:
 Seed = Tuple[Dict[str, Any], Any]
 
 
+def _modern_keys() -> FrozenSet[str]:
+    """The keys the write contract has at the top level of a modern block."""
+    schema = _viewspec.load_schema(_viewspec.WRITE_SCHEMA)
+    return frozenset(schema["definitions"]["OrganizedSettings"]["properties"])
+
+
+def _seed_from(legacy: Dict[str, Any]) -> Dict[str, Any]:
+    """The modern block to seed for the stored block `legacy`. A stored key
+    with no place in a modern block is left out, not moved: the old
+    `toggleRunAggregation` of the panel bank's settings, say. It stays in
+    the block it was stored in, which the save sends back as loaded."""
+    modern_keys = _modern_keys()
+    return {
+        key: value
+        for key, value in organized_from_legacy(legacy).items()
+        if key in modern_keys
+    }
+
+
 def seed_modern_blocks(spec: Dict[str, Any]) -> List[Seed]:
     """Give `spec`, a loaded spec, the modern settings blocks the app would
     migrate its legacy ones to, wherever the app would do that migration.
@@ -150,7 +171,7 @@ def seed_modern_blocks(spec: Dict[str, Any]) -> List[Seed]:
     if not has_settings(modern):
         # The app migrates the panel bank's settings and the legacy block
         # together (parseWorkspaceSpec.ts).
-        seed = organized_from_legacy(
+        seed = _seed_from(
             {
                 **(panel_bank_config.get("settings") or {}),
                 **(section.get("settings") or {}),
@@ -167,7 +188,7 @@ def seed_modern_blocks(spec: Dict[str, Any]) -> List[Seed]:
         modern = bank_section.get("sectionSettings")
         if has_settings(modern):
             continue
-        seed = organized_from_legacy(bank_section.get("localPanelSettings") or {})
+        seed = _seed_from(bank_section.get("localPanelSettings") or {})
         if isinstance(modern, dict) and "ref" in modern:
             seed = {"ref": modern["ref"], **seed}
         seeds.append((seed, bank_section.get("sectionSettings", MISSING)))
