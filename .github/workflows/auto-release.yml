@@ -8,7 +8,7 @@ on:
 jobs:
   check-version-and-release:
     name: Detect Version Change and Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04-2-cores
     permissions:
       contents: write
       id-token: write

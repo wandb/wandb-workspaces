@@ -11,7 +11,7 @@ on:
 jobs:
   create-release-pr:
     name: Create Release PR
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04-2-cores
     permissions:
       contents: write
       pull-requests: write
