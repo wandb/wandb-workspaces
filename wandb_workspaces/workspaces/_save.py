@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import wandb
 
+from wandb_workspaces import expr
 from wandb_workspaces.reports.v2.internal import _generate_name
 
 from . import _contract, _fields_set, _modern_settings, _spec_edits, internal
@@ -68,6 +69,8 @@ def spec_to_save(workspace: Workspace, view: internal.View) -> Tuple[dict, dict]
         if spec is loaded:
             spec = dict(loaded)
         _spec_edits.force_paths(spec, rebuilt, paths_set(workspace))
+        write_edited_legacy_filters(spec, workspace._loaded_rebuild, rebuilt)
+        write_run_set_id_for_new_group_colors(spec, workspace._loaded_rebuild, rebuilt)
         spec["section"] = {
             **spec["section"],
             "runSets": list(spec["section"]["runSets"]) + other_run_sets,
@@ -75,6 +78,47 @@ def spec_to_save(workspace: Workspace, view: internal.View) -> Tuple[dict, dict]
         _modern_settings.unseed_untouched(spec, seeds)
         mark_edited_auto_panels(workspace, spec)
     return rebuilt, spec
+
+
+FILTERS_PATH = ("section", "runSets", 0, "filters")
+
+
+def write_edited_legacy_filters(spec: dict, before: dict, after: dict) -> None:
+    """Write the whole filter when the user changed it and the stored one is
+    in the legacy tree format. Both rebuilds hold the filter in the v2
+    format, so their difference applied onto the stored legacy tree would
+    leave a mix of the two: the legacy root with v2 items in it and no
+    format marker. A stored filter the user did not change stays as stored,
+    legacy or not; the app converts a legacy one when it next saves."""
+    found, stored = _spec_edits.value_at(spec, FILTERS_PATH)
+    if not found or expr.is_filter_v2(stored):
+        return
+    _, filters_before = _spec_edits.value_at(before, FILTERS_PATH)
+    found_after, filters_after = _spec_edits.value_at(after, FILTERS_PATH)
+    if found_after and filters_after != filters_before:
+        _spec_edits.set_at(spec, FILTERS_PATH, copy.deepcopy(filters_after))
+
+
+RUN_SET_ID_PATH = ("section", "runSets", 0, "id")
+RUN_COLORS_PATH = ("section", "customRunColors")
+
+
+def write_run_set_id_for_new_group_colors(
+    spec: dict, before: dict, after: dict
+) -> None:
+    """A group color is keyed by its run set's id. A stored run set with no
+    id gets one in both rebuilds, so the id is not in their difference; when
+    this save adds a group color keyed by it, the id is written too, or the
+    color would point at a run set the spec does not have."""
+    _, stored_id = _spec_edits.value_at(spec, RUN_SET_ID_PATH)
+    _, run_set_id = _spec_edits.value_at(after, RUN_SET_ID_PATH)
+    if stored_id or not run_set_id:
+        return
+    _, colors_before = _spec_edits.value_at(before, RUN_COLORS_PATH)
+    _, colors_after = _spec_edits.value_at(after, RUN_COLORS_PATH)
+    added = set(colors_after or {}) - set(colors_before or {})
+    if any(run_set_id in key for key in added):
+        _spec_edits.set_at(spec, RUN_SET_ID_PATH, run_set_id)
 
 
 def rebuilt_spec(workspace: Workspace, view: Optional[internal.View] = None) -> dict:

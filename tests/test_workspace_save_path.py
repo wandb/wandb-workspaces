@@ -372,6 +372,86 @@ def test_a_second_save_starts_from_the_first():
     assert second["section"]["runSets"][0]["runFeed"]["pageSize"] == 20
 
 
+LEGACY_FILTERS = {
+    "op": "OR",
+    "filters": [
+        {
+            "op": "AND",
+            "filters": [
+                {
+                    "key": {"section": "summary", "name": "loss"},
+                    "op": "<=",
+                    "value": 0.5,
+                },
+                {"key": {"section": "config", "name": "lr"}, "op": "=", "value": 0.01},
+            ],
+        }
+    ],
+}
+
+
+def _spec_with_legacy_filters():
+    spec = copy.deepcopy(APP_SPEC)
+    spec["section"]["runSets"][0]["filters"] = copy.deepcopy(LEGACY_FILTERS)
+    return spec
+
+
+def test_legacy_filters_the_user_did_not_change_are_sent_as_stored():
+    """The SDK reads a filter stored in the legacy tree format as v2. It
+    does not write that conversion back unless the user changes the filter:
+    the app converts it when it next saves."""
+
+    def edit_the_query(workspace):
+        workspace.runset_settings.query = "abc"
+
+    spec = _spec_with_legacy_filters()
+
+    assert fetch_then_save(spec) == spec
+    saved = fetch_then_save(spec, edit_the_query)
+    assert saved["section"]["runSets"][0]["filters"] == LEGACY_FILTERS
+
+
+def test_an_edit_to_legacy_filters_writes_the_whole_filter_in_the_v2_format():
+    """The two rebuilds hold the filter as v2, so applying their difference
+    onto the stored legacy tree would leave the legacy root around v2 items.
+    The edited filter is written whole."""
+
+    def change_the_filter(workspace):
+        workspace.runset_settings.filters = "SummaryMetric('loss') <= 0.2"
+
+    saved = fetch_then_save(_spec_with_legacy_filters(), change_the_filter)
+
+    filters = saved["section"]["runSets"][0]["filters"]
+    assert filters["filterFormat"] == "filterV2"
+    assert "op" not in filters
+    [item] = filters["filters"]
+    assert item["key"] == {"section": "summary", "name": "loss"}
+    assert item["value"] == 0.2
+
+
+def test_a_new_group_color_writes_the_id_of_a_run_set_stored_without_one():
+    """A group color is keyed by the run set's id. A run set stored with an
+    empty id is given one by the SDK; it is written when a group color that
+    uses it is, and not before."""
+
+    def color_a_group(workspace):
+        workspace.runset_settings.groupby = [ws.Config("model")]
+        workspace.runset_settings.group_colors = {"resnet": "#2A9D8F"}
+
+    spec = copy.deepcopy(APP_SPEC)
+    spec["section"]["runSets"][0]["id"] = ""
+
+    assert fetch_then_save(spec) == spec
+    saved = fetch_then_save(spec, color_a_group)
+
+    run_set_id = saved["section"]["runSets"][0]["id"]
+    assert run_set_id
+    [key] = [
+        k for k, v in saved["section"]["customRunColors"].items() if v == "#2A9D8F"
+    ]
+    assert run_set_id in key
+
+
 def test_keys_the_write_contract_rejects_are_sent_as_loaded_without_a_warning(
     monkeypatch, caplog
 ):
