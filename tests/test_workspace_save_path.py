@@ -3,6 +3,7 @@ against the view spec schema's contracts."""
 
 import copy
 
+import wandb_workspaces.reports.v2 as wr
 import wandb_workspaces.workspaces as ws
 from wandb_workspaces.workspaces import _save
 
@@ -212,6 +213,37 @@ def test_an_edited_panel_in_an_auto_section_is_marked_custom():
     assert edited["isAuto"] is False
     assert untouched == panels[1]
     assert second == first
+
+
+def test_a_panel_or_section_put_in_place_of_another_takes_nothing_from_it():
+    """A replacement is new content: the keys the SDK does not model on the
+    panel or section it replaced are dropped with it."""
+    panel = {
+        "__id__": "p1",
+        "key": "loss",
+        "viewType": "Run History Line Plot",
+        "config": {"metrics": ["loss"], "xAxis": "_step", "notModeled": 1},
+    }
+    spec = minimal_spec()
+    spec["section"]["panelBankConfig"]["sections"] = [
+        _bank_section("s1", "A", panels=[panel]),
+        _bank_section("s2", "B", notModeled=1),
+    ]
+
+    def replace(workspace):
+        workspace.sections[0].panels[0] = wr.LinePlot(y=["val_acc"])
+        workspace.sections[1] = ws.Section(name="C")
+
+    saved = fetch_then_save(copy.deepcopy(spec), replace)
+
+    first, second = saved["section"]["panelBankConfig"]["sections"]
+    (new_panel,) = first["panels"]
+    assert new_panel["config"]["metrics"] == ["val_acc"]
+    assert new_panel["__id__"] != "p1"
+    assert "key" not in new_panel
+    assert "notModeled" not in new_panel["config"]
+    assert second["name"] == "C"
+    assert "notModeled" not in second
 
 
 def test_a_new_run_setting_shows_the_run_in_an_additive_tree():

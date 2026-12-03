@@ -155,6 +155,16 @@ def test_items_without_ids_match_by_equality_then_position():
     assert merged == [{"key": "x", "extra": 1}, {"key": "z", "extra": 2}]
 
 
+def test_an_item_with_a_new_id_takes_nothing_from_the_item_it_replaced():
+    loaded = [{"__id__": "a", "key": "loss", "config": {"extra": 1}}]
+    before = [{"__id__": "a", "config": {}}]
+    after = [{"__id__": "b", "config": {"metrics": ["val_acc"]}}]
+
+    merged = apply_edits(loaded, before, after)
+
+    assert merged == [{"__id__": "b", "config": {"metrics": ["val_acc"]}}]
+
+
 def test_a_type_change_takes_the_edit():
     assert apply_edits({"a": [1]}, {"a": [1]}, {"a": 1}) == {"a": 1}
     assert apply_edits({"a": 1}, {"a": 1}, {"a": {"b": 2}}) == {"a": {"b": 2}}

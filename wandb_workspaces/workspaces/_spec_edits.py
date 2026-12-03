@@ -104,7 +104,10 @@ def _apply_list_edits(
             )
             merged.append({**copied, key: own_id})
             continue
-        if j is None and positional and index not in used:
+        if j is None and item_id is None and positional and index not in used:
+            # Only an item with no id pairs by position. One with an id that
+            # matched nothing is new content, and takes nothing from the item
+            # it replaced.
             j = index
         if j is None:
             merged.append(item)
