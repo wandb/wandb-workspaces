@@ -80,7 +80,7 @@ def _apply_list_edits(
     moved: Optional[Moved],
     aliases: Optional[Aliases],
 ) -> list:
-    pairs = _pair_loaded(loaded, before)
+    pairs = pair_loaded(loaded, before)
     positional = len(loaded) == len(before) == len(after)
     used: Set[int] = set()
     merged = []
@@ -133,7 +133,7 @@ def moved_items(
     is new content."""
     origin: Moved = {}
     for loaded, before in zip(loaded_lists, before_lists):
-        for j, k in enumerate(_pair_loaded(loaded, before)):
+        for j, k in enumerate(pair_loaded(loaded, before)):
             item_id = _item_id(before[j])
             if item_id is not None and k is not None:
                 origin[item_id] = (loaded[k], before[j])
@@ -148,7 +148,7 @@ def moved_items(
     }
 
 
-def _pair_loaded(loaded: list, before: list) -> List[Optional[int]]:
+def pair_loaded(loaded: list, before: list) -> List[Optional[int]]:
     """For each item of `before`, the index of the item of `loaded` it was
     rebuilt from, or None. Items with the same id pair whatever their
     positions, as the rebuild may reorder a list (Hidden Panels goes last).

@@ -109,6 +109,30 @@ def test_a_panel_moved_to_another_section_keeps_what_the_sdk_does_not_model():
     assert second["panels"] == [panel]
 
 
+def test_a_panel_moved_out_of_a_section_stored_without_an_id_keeps_what_the_sdk_does_not_model():
+    """The rebuild gives such a section an id, so its panels cannot be found
+    through the section's id."""
+    panel = _line_plot(
+        "p1",
+        "loss",
+        unmodelled={"kept": True},
+        layout={"x": 0, "y": 0, "w": 12, "h": 6},
+    )
+    source = _bank_section("a", "A", [panel])
+    del source["__id__"]
+    spec = _spec_with_sections(source, _bank_section("b", "B", []))
+
+    def move(workspace):
+        moved = workspace.sections[0].panels.pop(0)
+        workspace.sections[1].panels.append(moved)
+
+    saved = fetch_then_save(copy.deepcopy(spec), edit=move)
+
+    first, second = _sections(saved)
+    assert first["panels"] == []
+    assert second["panels"] == [panel]
+
+
 def test_a_run_set_edit_leaves_the_other_run_sets_as_loaded():
     others = [run_set(id="rs2", unmodelled={"kept": 1}), run_set(id="rs3")]
     spec = minimal_spec(runSets=[run_set(id="rs1")] + others)

@@ -216,14 +216,16 @@ def loaded_items_by_id(
     def sections(spec: dict) -> List[dict]:
         return spec["section"]["panelBankConfig"]["sections"]
 
+    loaded_sections = sections(loaded)
     before_sections = sections(workspace._loaded_rebuild or {})
-    before_by_id = {s.get("__id__"): s for s in before_sections}
-    loaded_lists = [sections(loaded)]
+    loaded_lists = [loaded_sections]
     before_lists = [before_sections]
-    for loaded_section in sections(loaded):
-        before = before_by_id.get(loaded_section.get("__id__"))
-        if before is not None:
-            loaded_lists.append(loaded_section.get("panels") or [])
+    # Paired as the merge pairs them, not by id alone: the rebuild gives an
+    # id to a section stored without one, so its id is not in the loaded spec.
+    pairs = _spec_edits.pair_loaded(loaded_sections, before_sections)
+    for before, index in zip(before_sections, pairs):
+        if index is not None:
+            loaded_lists.append(loaded_sections[index].get("panels") or [])
             before_lists.append(before.get("panels") or [])
     after_lists = [sections(rebuilt)]
     after_lists += [s.get("panels") or [] for s in sections(rebuilt)]
