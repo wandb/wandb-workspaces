@@ -8,6 +8,7 @@ import wandb_workspaces.workspaces as ws
 from wandb_workspaces.workspaces import _save
 
 from .fake_view_server import (
+    UPDATED_AT_SAVED,
     FakeViewServer,
     capture_termwarns,
     fetch_then_save,
@@ -575,6 +576,30 @@ def test_a_save_the_server_refuses_does_not_warn_about_the_schema(monkeypatch):
         save_workspace(FakeViewServer(upsert_error=RuntimeError("refused")), workspace)
 
     assert not [w for w in warnings if "schema" in w]
+
+
+def test_a_schema_check_that_fails_does_not_lose_the_save(monkeypatch):
+    """The server has the save by the time the check runs, so the workspace
+    records it whatever the check does: the save returns, and the next one
+    is an update guarded by the new timestamp, not a conflict with the
+    first or a second view."""
+    from wandb_workspaces.workspaces import _contract
+
+    def broken_check(spec):
+        raise RuntimeError("the check broke")
+
+    monkeypatch.setattr(_contract, "write_errors", broken_check)
+    server = FakeViewServer(spec=copy.deepcopy(APP_SPEC))
+    workspace = load_workspace(server)
+    workspace.settings.max_runs = 17
+
+    save_workspace(server, workspace)
+
+    assert workspace._internal_name == "nw-saved-v"
+    assert workspace._internal_updated_at == UPDATED_AT_SAVED
+    workspace.settings.max_runs = 18
+    save_workspace(server, workspace)
+    assert len(server.upserts()) == 2
 
 
 def test_a_spec_outside_the_read_contract_still_loads_without_a_warning(

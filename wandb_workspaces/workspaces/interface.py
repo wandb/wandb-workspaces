@@ -1586,13 +1586,21 @@ class Workspace(Base):
         if not view.name:
             view.name = _view_names._generate_view_name()
 
-        rebuilt, view.raw_spec = _save.spec_to_save(self, view)
-        resp = _api.upsert_view2(view)
-        _save.warn_write_errors(self, view.raw_spec)
-        self._set_saved_view(resp["upsertView"]["view"], view.raw_spec, rebuilt)
+        self._upsert(view)
 
         wandb.termlog(f"View saved: {self.url}")
         return self
+
+    def _upsert(self, view: internal.View) -> None:
+        rebuilt, view.raw_spec = _save.spec_to_save(self, view)
+        resp = _api.upsert_view2(view)
+        # Recording the save replaces `_loaded_spec` with the spec just sent.
+        # The schema check compares against the spec from before the save, to
+        # tell what this save wrote from what was already stored, so keep it.
+        spec_before_save = self._loaded_spec
+        # The server has the save: record it before the check, which may fail.
+        self._set_saved_view(resp["upsertView"]["view"], view.raw_spec, rebuilt)
+        _save.warn_write_errors(view.raw_spec, spec_before_save)
 
     def _warn_before_save(self) -> None:
         if self.settings.sort_panels_alphabetically:
@@ -1629,10 +1637,7 @@ class Workspace(Base):
         view.name = _view_names._generate_view_name()
         view.id = ""
 
-        rebuilt, view.raw_spec = _save.spec_to_save(self, view)
-        resp = _api.upsert_view2(view)
-        _save.warn_write_errors(self, view.raw_spec)
-        self._set_saved_view(resp["upsertView"]["view"], view.raw_spec, rebuilt)
+        self._upsert(view)
 
         wandb.termlog(f"View saved: {self.url}")
         return self

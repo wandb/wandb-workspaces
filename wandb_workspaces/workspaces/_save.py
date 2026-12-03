@@ -298,14 +298,26 @@ def mark_edited_auto_panels(workspace: Workspace, spec: dict) -> None:
                 panels[i] = {**panel, "isAuto": False}
 
 
-def warn_write_errors(workspace: Workspace, spec: dict) -> None:
+def warn_write_errors(spec: dict, loaded: Optional[dict]) -> None:
     """Check `spec`, the spec a save has just sent, against the write
-    contract. `save()` calls this once the server has accepted the spec and
-    before the workspace takes it as its loaded spec. Keys carried over from
-    the loaded spec are sent as they were, as the app does, and the
-    server rewrites them; there is nothing for the user to do about
-    them, so they are a debug log. A value this save wrote that fails
-    the contract is warned about. The check cannot tell why it fails:
+    contract. `loaded` is the spec the workspace had loaded before the save.
+    `save()` calls this once the server has accepted the spec and the
+    workspace has recorded the save. The check only reports, so if it fails
+    itself that goes to the debug log and the save stands."""
+    try:
+        _warn_write_errors(spec, loaded or {})
+    except Exception:
+        logger.debug(
+            "The check of the saved workspace against the view spec schema failed.",
+            exc_info=True,
+        )
+
+
+def _warn_write_errors(spec: dict, loaded: dict) -> None:
+    """Keys carried over from the loaded spec are sent as they were, as the
+    app does, and the server rewrites them; there is nothing for the user to
+    do about them, so they are a debug log. A value this save wrote that
+    fails the contract is warned about. The check cannot tell why it fails:
     the SDK may write something the app does not use, the pinned schema
     may be behind the app, or the user may have passed the value in. So
     the warning says what was found and where, and blames nothing."""
@@ -316,9 +328,7 @@ def warn_write_errors(workspace: Workspace, spec: dict) -> None:
     for error in errors:
         path = error[0]
         found, value = _spec_edits.value_at(spec, path)
-        loaded_found, loaded_value = _spec_edits.value_at(
-            workspace._loaded_spec or {}, path
-        )
+        loaded_found, loaded_value = _spec_edits.value_at(loaded, path)
         if found and loaded_found and value == loaded_value:
             carried.append(path)
         else:
