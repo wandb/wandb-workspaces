@@ -365,6 +365,7 @@
     "wandb_workspaces.reports.v2.metrics",
     "wandb_workspaces.reports.v2.panels",
     "wandb_workspaces.utils",
+    "wandb_workspaces.utils.colors",
     "wandb_workspaces.utils.data_generation",
     "wandb_workspaces.utils.invertable_dict",
     "wandb_workspaces.utils.validators",
