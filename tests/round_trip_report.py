@@ -7,7 +7,7 @@ migration and after it.
     uv run python -m tests.round_trip_report [SOURCE ...] [--paths N]
 
 SOURCE is a spec file, a directory of them, or a workspace URL. With none, it
-reads tests/specs/ and `SPEC_CORPUS`. For each spec it prints how many paths
+reads tests/spec_fixtures/ and `SPEC_CORPUS`. For each spec it prints how many paths
 the save dropped, changed and added, and how many write-contract errors the
 saved spec has; `--paths N` also lists up to N paths of each kind.
 

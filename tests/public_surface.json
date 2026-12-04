@@ -1,0 +1,377 @@
+{
+  "And": {
+    "attributes": [
+      "to_model"
+    ],
+    "fields": [
+      "items"
+    ],
+    "parameters": [
+      "items"
+    ]
+  },
+  "Config": {
+    "attributes": [
+      "from_key",
+      "isin",
+      "notin",
+      "section",
+      "to_key",
+      "within_last"
+    ],
+    "fields": [
+      "name"
+    ],
+    "parameters": [
+      "name"
+    ]
+  },
+  "FilterExpr": {
+    "attributes": [
+      "create",
+      "to_model"
+    ],
+    "fields": [
+      "op",
+      "key",
+      "value"
+    ],
+    "parameters": [
+      "args",
+      "kwargs"
+    ]
+  },
+  "GroupPath": {
+    "attributes": [
+      "segments"
+    ],
+    "parameters": [
+      "segments"
+    ]
+  },
+  "Metric": {
+    "attributes": [
+      "from_key",
+      "isin",
+      "notin",
+      "section",
+      "to_key",
+      "within_last"
+    ],
+    "fields": [
+      "name"
+    ],
+    "parameters": [
+      "name"
+    ]
+  },
+  "Or": {
+    "attributes": [
+      "to_model"
+    ],
+    "fields": [
+      "items"
+    ],
+    "parameters": [
+      "items"
+    ]
+  },
+  "Ordering": {
+    "attributes": [
+      "ascending",
+      "from_key",
+      "to_key"
+    ],
+    "fields": [
+      "item",
+      "ascending"
+    ],
+    "parameters": [
+      "item",
+      "ascending=True"
+    ]
+  },
+  "RunRef": {
+    "attributes": [
+      "entity",
+      "project"
+    ],
+    "fields": [
+      "slug",
+      "entity",
+      "project"
+    ],
+    "parameters": [
+      "slug",
+      "entity=None",
+      "project=None"
+    ]
+  },
+  "RunSettings": {
+    "attributes": [
+      "color",
+      "disabled"
+    ],
+    "fields": [
+      "color",
+      "disabled"
+    ],
+    "parameters": [
+      "color=''",
+      "disabled=False"
+    ]
+  },
+  "RunsetSettings": {
+    "attributes": [
+      "baseline_run",
+      "convert_filterexpr_list_to_string",
+      "ensure_baseline_pinned",
+      "filters",
+      "group_colors",
+      "groupby",
+      "order",
+      "pinned_columns",
+      "pinned_runs",
+      "query",
+      "regex_query",
+      "run_settings",
+      "validate_and_setup_columns"
+    ],
+    "fields": [
+      "query",
+      "regex_query",
+      "filters",
+      "groupby",
+      "order",
+      "run_settings",
+      "group_colors",
+      "pinned_columns",
+      "baseline_run",
+      "pinned_runs"
+    ],
+    "parameters": [
+      "query=''",
+      "regex_query=False",
+      "filters=''",
+      "groupby",
+      "order",
+      "run_settings",
+      "group_colors",
+      "pinned_columns",
+      "baseline_run=None",
+      "pinned_runs"
+    ]
+  },
+  "Section": {
+    "attributes": [
+      "is_open",
+      "layout_settings",
+      "panel_settings",
+      "panels",
+      "pinned"
+    ],
+    "fields": [
+      "name",
+      "panels",
+      "is_open",
+      "pinned",
+      "layout_settings",
+      "panel_settings"
+    ],
+    "parameters": [
+      "name",
+      "panels",
+      "is_open=False",
+      "pinned=False",
+      "layout_settings",
+      "panel_settings"
+    ]
+  },
+  "SectionLayoutSettings": {
+    "attributes": [
+      "columns",
+      "rows"
+    ],
+    "fields": [
+      "columns",
+      "rows"
+    ],
+    "parameters": [
+      "columns=3",
+      "rows=2"
+    ]
+  },
+  "SectionPanelSettings": {
+    "attributes": [
+      "smoothing_type",
+      "smoothing_weight",
+      "x_axis",
+      "x_max",
+      "x_min"
+    ],
+    "fields": [
+      "x_axis",
+      "x_min",
+      "x_max",
+      "smoothing_type",
+      "smoothing_weight"
+    ],
+    "parameters": [
+      "x_axis='Step'",
+      "x_min=None",
+      "x_max=None",
+      "smoothing_type='none'",
+      "smoothing_weight=0"
+    ]
+  },
+  "Summary": {
+    "attributes": [
+      "from_key",
+      "isin",
+      "notin",
+      "section",
+      "to_key",
+      "within_last"
+    ],
+    "fields": [
+      "name"
+    ],
+    "parameters": [
+      "name"
+    ]
+  },
+  "Tags": {
+    "attributes": [
+      "from_key",
+      "isin",
+      "name",
+      "notin",
+      "section",
+      "to_key",
+      "within_last"
+    ],
+    "fields": [
+      "name"
+    ],
+    "parameters": [
+      "name='tags'"
+    ]
+  },
+  "ViewSpecConflictError": {
+    "attributes": [],
+    "parameters": []
+  },
+  "Workspace": {
+    "attributes": [
+      "auto_generate_panels",
+      "from_url",
+      "name",
+      "runset_settings",
+      "save",
+      "save_as_new_view",
+      "sections",
+      "settings",
+      "url"
+    ],
+    "fields": [
+      "entity",
+      "project",
+      "name",
+      "sections",
+      "settings",
+      "runset_settings"
+    ],
+    "parameters": [
+      "entity",
+      "project",
+      "name='Untitled view'",
+      "sections",
+      "settings",
+      "runset_settings",
+      "auto_generate_panels=False"
+    ]
+  },
+  "WorkspaceSettings": {
+    "attributes": [
+      "auto_expand_panel_search_results",
+      "group_by_prefix",
+      "ignore_outliers",
+      "max_runs",
+      "panel_search_query",
+      "point_visualization_method",
+      "remove_legends_from_panels",
+      "smoothing_type",
+      "smoothing_weight",
+      "sort_panels_alphabetically",
+      "tooltip_color_run_names",
+      "tooltip_number_of_runs",
+      "x_axis",
+      "x_max",
+      "x_min"
+    ],
+    "fields": [
+      "x_axis",
+      "x_min",
+      "x_max",
+      "smoothing_type",
+      "smoothing_weight",
+      "ignore_outliers",
+      "sort_panels_alphabetically",
+      "group_by_prefix",
+      "remove_legends_from_panels",
+      "tooltip_number_of_runs",
+      "tooltip_color_run_names",
+      "max_runs",
+      "point_visualization_method",
+      "panel_search_query",
+      "auto_expand_panel_search_results"
+    ],
+    "parameters": [
+      "x_axis='Step'",
+      "x_min=None",
+      "x_max=None",
+      "smoothing_type='none'",
+      "smoothing_weight=0",
+      "ignore_outliers=False",
+      "sort_panels_alphabetically=False",
+      "group_by_prefix='last'",
+      "remove_legends_from_panels=False",
+      "tooltip_number_of_runs='default'",
+      "tooltip_color_run_names=True",
+      "max_runs=10",
+      "point_visualization_method='bucketing'",
+      "panel_search_query=''",
+      "auto_expand_panel_search_results=False"
+    ]
+  },
+  "modules": [
+    "wandb_workspaces.expr",
+    "wandb_workspaces.reports",
+    "wandb_workspaces.reports.v1",
+    "wandb_workspaces.reports.v1.blocks",
+    "wandb_workspaces.reports.v1.helpers",
+    "wandb_workspaces.reports.v1.mutations",
+    "wandb_workspaces.reports.v1.panels",
+    "wandb_workspaces.reports.v1.report",
+    "wandb_workspaces.reports.v1.runset",
+    "wandb_workspaces.reports.v1.templates",
+    "wandb_workspaces.reports.v1.util",
+    "wandb_workspaces.reports.v1.validators",
+    "wandb_workspaces.reports.v2",
+    "wandb_workspaces.reports.v2.blocks",
+    "wandb_workspaces.reports.v2.gql",
+    "wandb_workspaces.reports.v2.interface",
+    "wandb_workspaces.reports.v2.internal",
+    "wandb_workspaces.reports.v2.metrics",
+    "wandb_workspaces.reports.v2.panels",
+    "wandb_workspaces.utils",
+    "wandb_workspaces.utils.colors",
+    "wandb_workspaces.utils.data_generation",
+    "wandb_workspaces.utils.invertable_dict",
+    "wandb_workspaces.utils.validators",
+    "wandb_workspaces.workspaces",
+    "wandb_workspaces.workspaces.errors",
+    "wandb_workspaces.workspaces.interface",
+    "wandb_workspaces.workspaces.internal"
+  ]
+}

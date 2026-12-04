@@ -1,10 +1,13 @@
 """Fetch-then-save every spec in the corpus and check nothing is lost.
 
-The committed specs in tests/specs/ stand for workspaces the app authored
+The spec fixtures in tests/spec_fixtures/ stand for workspaces the app authored
 today: each must itself pass the write contract, so a fixture cannot carry a
 key the app would not save. app-panel-sandbox.json is a workspace the app
 saved on Forge, with the root `vizExpanded` and `libraryExpanded` removed:
-the app still writes them, but the schema calls them stray. Each spec is
+the app still writes them, but the schema calls them stray.
+legacy-filters.json is that workspace with its run set filter stored as the
+legacy tree, which the SDK reads as v2 (see the filter tests in
+test_workspace_save_edits.py and test_workspace_save_path.py). Each spec is
 loaded, saved without edits, and checked three ways: the save drops or
 changes nothing, adds nothing, and passes the write contract.
 
@@ -24,7 +27,7 @@ import pytest
 
 from .fake_view_server import fetch_then_save
 from .spec_harness import (
-    committed_specs,
+    spec_fixtures,
     corpus_root,
     corpus_specs,
     diff_specs,
@@ -32,24 +35,9 @@ from .spec_harness import (
     write_errors,
 )
 
-# Committed specs that fail a check on main, by file stem, one set per check.
-# Strict, so a spec that starts passing a check must come off that set. Only
-# an AssertionError counts, so a crash while loading or saving still shows.
-LOSES_FIELDS_ON_MAIN = {"app-panel-sandbox", "unmodeled-fields"}
-ADDS_FIELDS_ON_MAIN = {"app-panel-sandbox", "unmodeled-fields"}
-BREAKS_WRITE_CONTRACT_ON_MAIN = {"app-panel-sandbox", "unmodeled-fields"}
 
-
-def _committed(failing_on_main=frozenset(), reason=""):
-    mark = pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)
-    return [
-        pytest.param(
-            p,
-            id=p.stem,
-            marks=[mark] if p.stem in failing_on_main else [],
-        )
-        for p in committed_specs()
-    ]
+def _fixtures():
+    return [pytest.param(p, id=p.stem) for p in spec_fixtures()]
 
 
 def _corpus():
@@ -69,43 +57,27 @@ def _format_errors(errors):
     return "\n".join(f"{path}: {message}" for path, message in errors)
 
 
-@pytest.mark.parametrize("path", _committed())
-def test_committed_spec_is_one_the_app_would_save(path):
+@pytest.mark.parametrize("path", _fixtures())
+def test_spec_fixture_is_one_the_app_would_save(path):
     errors = write_errors(load_spec(path))
     assert not errors, _format_errors(errors)
 
 
-@pytest.mark.parametrize(
-    "path",
-    _committed(LOSES_FIELDS_ON_MAIN, reason="main drops or rewrites fields on save")
-    + _corpus(),
-)
+@pytest.mark.parametrize("path", _fixtures() + _corpus())
 def test_unedited_save_loses_nothing(path):
     spec, saved = _saved(path)
     diff = diff_specs(spec, saved)
     assert diff.is_lossless, diff.summary()
 
 
-@pytest.mark.parametrize(
-    "path",
-    _committed(ADDS_FIELDS_ON_MAIN, reason="main adds default keys on save"),
-)
+@pytest.mark.parametrize("path", _fixtures())
 def test_unedited_save_adds_nothing(path):
     spec, saved = _saved(path)
     diff = diff_specs(spec, saved)
     assert not diff.added, diff.summary()
 
 
-@pytest.mark.parametrize(
-    "path",
-    _committed(
-        BREAKS_WRITE_CONTRACT_ON_MAIN,
-        reason=(
-            "main writes keys the write contract rejects, such as the root"
-            " vizExpanded and libraryExpanded"
-        ),
-    ),
-)
+@pytest.mark.parametrize("path", _fixtures())
 def test_unedited_save_passes_the_write_contract(path):
     _, saved = _saved(path)
     errors = write_errors(saved)
