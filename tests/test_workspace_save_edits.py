@@ -15,6 +15,7 @@ import pytest
 
 import wandb_workspaces.reports.v2 as wr
 import wandb_workspaces.workspaces as ws
+from wandb_workspaces import expr
 from wandb_workspaces.workspaces import _fields_set
 
 from .fake_view_server import (
@@ -239,15 +240,27 @@ def _edit_workspace_setting(workspace):
     return [".section.workspaceSettings"]
 
 
+def _edit_run_set_filter(workspace):
+    workspace.runset_settings.filters = "Config('batch_size') == 32"
+    return [".section.runSets[0].filters"]
+
+
 @pytest.mark.parametrize(
     "edit",
     [
         _edit_section_flag,
         _edit_panel_title,
         _edit_run_set_query,
+        _edit_run_set_filter,
         _edit_workspace_setting,
     ],
-    ids=["section flag", "panel title", "run set query", "workspace setting"],
+    ids=[
+        "section flag",
+        "panel title",
+        "run set query",
+        "run set filter",
+        "workspace setting",
+    ],
 )
 @pytest.mark.parametrize("path", _all_specs())
 def test_an_edit_changes_nothing_outside_its_own_part_of_the_spec(path, edit):
@@ -263,6 +276,62 @@ def test_an_edit_changes_nothing_outside_its_own_part_of_the_spec(path, edit):
     outside = [p for p in changed if not any(p.startswith(u) for u in under)]
     assert outside == [], f"changed outside {under}: {outside}"
     assert len(write_errors(saved)) <= len(write_errors(spec))
+
+
+def _canonical_filter(filters):
+    """A filter string as the SDK writes and reads it back."""
+    return expr.filters_v2_to_string(
+        expr.filters_tree_to_v2(expr.expr_to_filters(filters))
+    )
+
+
+def _legacy_nodes(items):
+    """The AND and OR nodes of the legacy tree among v2 `items`, at any
+    depth. A v2 group is a `filters` list with no `op`."""
+    found = []
+    for item in items:
+        if item.get("op") in ("AND", "OR"):
+            found.append(item)
+        found += _legacy_nodes(item.get("filters") or [])
+    return found
+
+
+def _replace_the_filter(workspace):
+    workspace.runset_settings.filters = "Config('batch_size') == 32"
+
+
+def _add_to_the_filter(workspace):
+    loaded = workspace.runset_settings.filters
+    try:
+        expr.expr_to_filters(loaded)
+    except SyntaxError:
+        pytest.skip("the SDK cannot parse the filter it loaded")
+    added = "Config('batch_size') == 32"
+    workspace.runset_settings.filters = f"({loaded}) and {added}" if loaded else added
+
+
+@pytest.mark.parametrize(
+    "edit", [_replace_the_filter, _add_to_the_filter], ids=["replace", "add"]
+)
+@pytest.mark.parametrize("path", _all_specs())
+def test_an_edited_filter_is_saved_whole_in_the_v2_format_and_reads_back(path, edit):
+    """Whatever format the filter was stored in. A filter stored as the
+    legacy tree is read as v2, so writing only what the edit changed onto it
+    would leave a legacy root around v2 items, which the app reads as `or`
+    (legacy-filters.json is such a spec)."""
+    server = FakeViewServer(spec=load_spec(path))
+    workspace = load_workspace(server)
+    edit(workspace)
+    edited = workspace.runset_settings.filters
+    save_workspace(server, workspace)
+    [saved] = server.saved_specs()
+
+    filters = saved["section"]["runSets"][0]["filters"]
+    assert filters["filterFormat"] == "filterV2"
+    assert set(filters) == {"filterFormat", "filters"}
+    assert not _legacy_nodes(filters["filters"])
+    reloaded = load_workspace(FakeViewServer(spec=saved))
+    assert reloaded.runset_settings.filters == _canonical_filter(edited)
 
 
 # Tracking

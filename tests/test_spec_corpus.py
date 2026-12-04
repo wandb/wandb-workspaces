@@ -4,7 +4,10 @@ The spec fixtures in tests/spec_fixtures/ stand for workspaces the app authored
 today: each must itself pass the write contract, so a fixture cannot carry a
 key the app would not save. app-panel-sandbox.json is a workspace the app
 saved on Forge, with the root `vizExpanded` and `libraryExpanded` removed:
-the app still writes them, but the schema calls them stray. Each spec is
+the app still writes them, but the schema calls them stray.
+legacy-filters.json is that workspace with its run set filter stored as the
+legacy tree, which the SDK reads as v2 (see the filter tests in
+test_workspace_save_edits.py and test_workspace_save_path.py). Each spec is
 loaded, saved without edits, and checked three ways: the save drops or
 changes nothing, adds nothing, and passes the write contract.
 

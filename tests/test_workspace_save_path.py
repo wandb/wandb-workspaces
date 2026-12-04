@@ -405,28 +405,14 @@ def test_a_second_save_starts_from_the_first():
     assert second["section"]["runSets"][0]["runFeed"]["pageSize"] == 20
 
 
-LEGACY_FILTERS = {
-    "op": "OR",
-    "filters": [
-        {
-            "op": "AND",
-            "filters": [
-                {
-                    "key": {"section": "summary", "name": "loss"},
-                    "op": "<=",
-                    "value": 0.5,
-                },
-                {"key": {"section": "config", "name": "lr"}, "op": "=", "value": 0.01},
-            ],
-        }
-    ],
-}
+# The app fixture with its run set filter stored as the legacy tree:
+# OR[AND[loss <= 0.5, lr = 0.01]].
+LEGACY_FILTERS_SPEC = load_spec(SPEC_FIXTURES_DIR / "legacy-filters.json")
+LEGACY_FILTERS = LEGACY_FILTERS_SPEC["section"]["runSets"][0]["filters"]
 
 
 def _spec_with_legacy_filters():
-    spec = copy.deepcopy(APP_SPEC)
-    spec["section"]["runSets"][0]["filters"] = copy.deepcopy(LEGACY_FILTERS)
-    return spec
+    return copy.deepcopy(LEGACY_FILTERS_SPEC)
 
 
 def test_legacy_filters_the_user_did_not_change_are_sent_as_stored():
@@ -460,6 +446,22 @@ def test_an_edit_to_legacy_filters_writes_the_whole_filter_in_the_v2_format():
     [item] = filters["filters"]
     assert item["key"] == {"section": "summary", "name": "loss"}
     assert item["value"] == 0.2
+
+
+def test_a_condition_added_to_legacy_filters_is_joined_with_and():
+    """Written onto the legacy tree, the added condition would sit beside
+    the stored ones under the tree's OR root, and read back as `or`."""
+
+    def add_a_condition(workspace):
+        workspace.runset_settings.filters += " and Config('batch_size') == 32"
+
+    saved = fetch_then_save(_spec_with_legacy_filters(), add_a_condition)
+
+    reloaded = load_workspace(FakeViewServer(spec=saved))
+    assert reloaded.runset_settings.filters == (
+        'SummaryMetric("loss") <= 0.5 and Config("lr") == 0.01 '
+        'and Config("batch_size") == 32'
+    )
 
 
 def test_a_new_group_color_writes_the_id_of_a_run_set_stored_without_one():
