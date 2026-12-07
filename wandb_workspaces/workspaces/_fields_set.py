@@ -73,7 +73,9 @@ def paths_set(obj: Any, whole: bool = False, prefix: Path = ()) -> List[Path]:
     """The paths of the fields set on `obj`, per its class's table, under
     `prefix`; every path in the table when `whole` (the object itself was
     assigned)."""
-    table = _TABLES[type(obj)]
+    table = next((_TABLES[cls] for cls in type(obj).__mro__ if cls in _TABLES), None)
+    if table is None:
+        raise TypeError(f"{type(obj).__name__} has no table of spec paths")
     names = table.keys() if whole else fields_set(obj)
     return [prefix + path for name in names for path in table.get(name, ())]
 

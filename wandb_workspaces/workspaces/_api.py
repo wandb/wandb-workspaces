@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 from typing import Any, Dict, Optional
 
 import wandb
@@ -132,10 +133,29 @@ def _execute_upsert(
         raise
 
 
+def spec_json(spec: Dict[str, Any]) -> str:
+    """`spec` as the JSON a save sends: compact and in UTF-8, as the app
+    and pydantic write it, with `null` for a number JSON cannot hold
+    (infinity, NaN), as pydantic writes those."""
+    return json.dumps(
+        _finite(spec), separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+
+
+def _finite(node: Any) -> Any:
+    if isinstance(node, float):
+        return node if math.isfinite(node) else None
+    if isinstance(node, dict):
+        return {key: _finite(value) for key, value in node.items()}
+    if isinstance(node, (list, tuple)):
+        return [_finite(value) for value in node]
+    return node
+
+
 def upsert_view2(view: View) -> Dict[str, Any]:
     api = wandb.Api()
     if view.raw_spec is not None:
-        spec_str = json.dumps(view.raw_spec)
+        spec_str = spec_json(view.raw_spec)
     else:
         spec_str = view.spec.model_dump_json(by_alias=True, exclude_none=True)
 

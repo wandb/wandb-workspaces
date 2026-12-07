@@ -18,8 +18,10 @@ import wandb
 
 from wandb_workspaces import expr
 from wandb_workspaces.reports.v2.internal import _generate_name
+from wandb_workspaces.utils.colors import is_valid_color
 
 from . import _contract, _fields_set, _modern_settings, _spec_edits, internal
+from ._run_color_groups import parse_run_color_group_key
 
 if TYPE_CHECKING:
     from .interface import Workspace
@@ -77,7 +79,8 @@ def spec_to_save(workspace: Workspace, view: internal.View) -> Tuple[dict, dict]
         }
         _modern_settings.unseed_untouched(spec, seeds)
         mark_edited_auto_panels(workspace, spec)
-    return rebuilt, spec
+        mark_ready_when_sections_edited(workspace, spec)
+    return rebuilt, without_invalid_colors(workspace, spec)
 
 
 FILTERS_PATH = ("section", "runSets", 0, "filters")
@@ -119,6 +122,53 @@ def write_run_set_id_for_new_group_colors(
     added = set(colors_after or {}) - set(colors_before or {})
     if any(run_set_id in key for key in added):
         _spec_edits.set_at(spec, RUN_SET_ID_PATH, run_set_id)
+
+
+def without_invalid_colors(workspace: Workspace, spec: dict) -> dict:
+    """`spec` without the run and group colors that are not colors, with
+    a warning for each. This is the one place a save refuses one. The
+    rebuilds describe what the objects hold, so a stored one the user
+    left alone cancels out of their difference, one the user removed is
+    removed by it, and one the user set is added by it; whichever way it
+    reached the spec to send, it is taken out here.
+
+    Entries the SDK does not read are left as stored: one that is not a
+    string (the app keeps a `ref` to the view there), and a group color
+    for another run set or grouping."""
+    colors = (spec.get("section") or {}).get("customRunColors")
+    if not isinstance(colors, dict):
+        return spec
+    unread = workspace.runset_settings._custom_run_colors_passthrough
+    kept = {}
+    for key, color in colors.items():
+        if (
+            isinstance(color, str)
+            and color
+            and key not in unread
+            and not is_valid_color(color)
+        ):
+            wandb.termwarn(f"Omitting {_color_owner(key)}; {color!r} is not a color.")
+        else:
+            kept[key] = color
+    if len(kept) == len(colors):
+        return spec
+    return {**spec, "section": {**spec["section"], "customRunColors": kept}}
+
+
+def _color_owner(key: str) -> str:
+    """What a `customRunColors` key colors, for a warning."""
+    group = parse_run_color_group_key(key)
+    if group is None:
+        return f"run color for {key!r}"
+    values = tuple(entry.get("value") for entry in group["path"])
+    return f"group color for path {values[0] if len(values) == 1 else values!r}"
+
+
+def bank_sections(spec: dict) -> List[dict]:
+    """The sections of `spec`; none when the stored spec has no list."""
+    bank = (spec.get("section") or {}).get("panelBankConfig") or {}
+    sections = bank.get("sections")
+    return sections if isinstance(sections, list) else []
 
 
 def rebuilt_spec(workspace: Workspace, view: Optional[internal.View] = None) -> dict:
@@ -213,9 +263,7 @@ def loaded_items_by_id(
     section is still matched to the panel it was loaded as, and a copy
     starts from what it was copied from (see `_spec_edits.moved_items`)."""
 
-    def sections(spec: dict) -> List[dict]:
-        return spec["section"]["panelBankConfig"]["sections"]
-
+    sections = bank_sections
     loaded_sections = sections(loaded)
     before_sections = sections(workspace._loaded_rebuild or {})
     loaded_lists = [loaded_sections]
@@ -270,34 +318,109 @@ def tracked_objects(workspace: Workspace) -> List[Any]:
     return objects
 
 
+PANEL_BANK_READY = 1
+
+
+def mark_ready_when_sections_edited(workspace: Workspace, spec: dict) -> None:
+    """Mark the panel bank as initialised when the user changed its
+    sections. Until it is marked, the app treats the sections as its own
+    first draft and sorts them by name on the next open."""
+    bank = spec["section"].get("panelBankConfig")
+    if not isinstance(bank, dict) or bank.get("state") == PANEL_BANK_READY:
+        return
+    if bank_sections(spec) != bank_sections(workspace._loaded_spec or {}):
+        bank["state"] = PANEL_BANK_READY
+
+
 def mark_edited_auto_panels(workspace: Workspace, spec: dict) -> None:
-    """In a section the app fills itself (`isPanelsAuto: true`), the
-    app's own save keeps only panels marked `isAuto: false` and
-    regenerates the rest, so an edit to a loaded auto panel would be
-    lost. Mark such a panel custom in the spec to send. A panel sent as
-    loaded is left alone, so saving again changes nothing. (A new panel
-    is marked when it is built; see `Section._to_model`.)"""
-    loaded_section = (workspace._loaded_spec or {}).get("section") or {}
-    loaded_sections = {
-        s.get("__id__") or s.get("name"): s
-        for s in (loaded_section.get("panelBankConfig") or {}).get("sections") or []
-        if isinstance(s, dict)
-    }
-    for section in spec["section"]["panelBankConfig"]["sections"]:
-        if section.get("isPanelsAuto") is not True:
+    """The app's own save keeps a panel in a section it fills itself only
+    when the panel is marked `isAuto: false`; the rest it drops and
+    regenerates, so an edit to a loaded auto panel would be lost. The app
+    treats a section that way when it is stored `isPanelsAuto: true`, and
+    also when it has overrides or auto-generation is on and every panel is
+    auto, whatever the stored flag. So in any section, a loaded panel
+    stored `isAuto: true` that this save changes is marked custom, and in
+    a section stored `isPanelsAuto: true` or with overrides so is a
+    changed or new panel with no flag. A panel sent as loaded is left
+    alone, so saving again changes nothing.
+
+    Sections and panels pair with their loaded counterparts as the merge
+    pairs them: by id, and in order where they have none."""
+    loaded_sections = bank_sections(workspace._loaded_spec or {})
+    sections = bank_sections(spec)
+    section_pairs = _spec_edits.pair_loaded(loaded_sections, sections)
+    for section, loaded_index in zip(sections, section_pairs):
+        if not isinstance(section, dict):
             continue
-        loaded = loaded_sections.get(section.get("__id__") or section.get("name"))
-        loaded_panels = {
-            p.get("__id__"): p
-            for p in (loaded or {}).get("panels") or []
-            if isinstance(p, dict)
-        }
-        panels = section.get("panels") or []
-        for i, panel in enumerate(panels):
-            if not isinstance(panel, dict) or panel.get("isAuto") is not None:
+        panels = section.get("panels")
+        if not isinstance(panels, list):
+            continue
+        loaded = loaded_sections[loaded_index] if loaded_index is not None else {}
+        loaded_panels = loaded.get("panels") if isinstance(loaded, dict) else None
+        if not isinstance(loaded_panels, list):
+            loaded_panels = []
+        panel_pairs = _spec_edits.pair_loaded(loaded_panels, panels)
+        in_auto_section = section.get("isPanelsAuto") is True or has_overrides(
+            spec, section
+        )
+        for i, (panel, loaded_panel_index) in enumerate(zip(panels, panel_pairs)):
+            if not isinstance(panel, dict):
                 continue
-            if panel != loaded_panels.get(panel.get("__id__")):
+            is_auto = panel.get("isAuto")
+            if is_auto is False or (is_auto is None and not in_auto_section):
+                continue
+            if loaded_panel_index is None:
+                # Not a loaded panel of this section: a new one with no flag
+                # is marked, and one moved here keeps the flag it has.
+                changed = is_auto is None
+            else:
+                changed = panel != loaded_panels[loaded_panel_index]
+            if changed:
                 panels[i] = {**panel, "isAuto": False}
+
+
+# The prefix of the key the app gives a custom panel's overrides.
+CUSTOM_PANEL_KEY_PREFIX = "__custom_panel__:"
+
+
+def has_overrides(spec: dict, section: dict) -> bool:
+    """Whether the app's save treats `section` as one it fills itself
+    because of overrides: a placement override that names the section, or
+    a config override for one of its panels (the app's `compress.ts`).
+    Panel keys are worked out for line plots and panels that store a
+    `key`; other panel types are not matched."""
+    bank = (spec.get("section") or {}).get("panelBankConfig") or {}
+    placements = bank.get("panelPlacementOverrides") or {}
+    section_id = section.get("__id__")
+    if section_id is not None and any(
+        isinstance(placement, dict) and placement.get("sectionId") == section_id
+        for placement in placements.values()
+    ):
+        return True
+    config_overrides = bank.get("panelConfigOverrides") or {}
+    if not config_overrides:
+        return False
+    return any(
+        _override_key(panel) in config_overrides
+        for panel in section.get("panels") or []
+        if isinstance(panel, dict)
+    )
+
+
+def _override_key(panel: dict) -> Optional[str]:
+    if panel.get("isAuto") is False and panel.get("__id__"):
+        return f"{CUSTOM_PANEL_KEY_PREFIX}{panel['__id__']}"
+    if panel.get("key"):
+        return panel["key"]
+    config = panel.get("config")
+    if panel.get("viewType") != "Run History Line Plot" or not isinstance(config, dict):
+        return None
+    if config.get("metricRegex") is not None and config.get("useMetricRegex"):
+        return config["metricRegex"]
+    metrics = config.get("metrics")
+    if isinstance(metrics, list) and len(metrics) == 1 and isinstance(metrics[0], str):
+        return metrics[0]
+    return None
 
 
 def warn_write_errors(spec: dict, loaded: Optional[dict]) -> None:
