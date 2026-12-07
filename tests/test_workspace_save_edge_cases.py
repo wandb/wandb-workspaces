@@ -14,33 +14,16 @@ from tests.fake_view_server import (
     load_workspace,
     save_workspace,
 )
-from tests.spec_harness import minimal_spec
-
-
-def line_plot(panel_id=None, metric="loss", **extra):
-    panel = {
-        "viewType": "Run History Line Plot",
-        "config": {"metrics": [metric]},
-        **extra,
-    }
-    if panel_id:
-        panel["__id__"] = panel_id
-    return panel
-
-
-def spec_with_sections(*sections, **bank):
-    spec = minimal_spec()
-    spec["section"]["panelBankConfig"]["sections"] = list(sections)
-    spec["section"]["panelBankConfig"].update(bank)
-    return spec
+from tests.spec_harness import (
+    line_plot,
+    minimal_spec,
+    sections_of,
+    spec_with_sections,
+)
 
 
 def section(name, panels, **extra):
     return {"name": name, "isOpen": True, "panels": panels, **extra}
-
-
-def sent_sections(spec):
-    return spec["section"]["panelBankConfig"]["sections"]
 
 
 def retitle_first_panel(workspace):
@@ -179,7 +162,7 @@ def test_section_subclass_appended_to_a_loaded_workspace_saves():
         ),
     )
 
-    assert [s["name"] for s in sent_sections(saved)] == ["A", "Mine"]
+    assert [s["name"] for s in sections_of(saved)] == ["A", "Mine"]
 
 
 def test_unedited_save_leaves_panels_without_ids_in_an_auto_section_alone():
@@ -230,15 +213,21 @@ def test_edited_panel_stored_auto_is_marked_custom(section_flags, bank):
             __id__="s1",
             **section_flags,
         ),
-        **bank,
+        bank=bank,
     )
 
-    saved = fetch_then_save(spec, retitle_first_panel)
+    server = FakeViewServer(spec=spec)
+    workspace = load_workspace(server)
+    retitle_first_panel(workspace)
+    save_workspace(server, workspace)
+    save_workspace(server, workspace)
+    saved, saved_again = server.saved_specs()
 
-    edited, untouched = sent_sections(saved)[0]["panels"]
+    edited, untouched = sections_of(saved)[0]["panels"]
     assert edited["config"]["chartTitle"] == "Edited"
     assert edited["isAuto"] is False
-    assert untouched["isAuto"] is True
+    assert untouched == line_plot("p2", metric="acc", isAuto=True)
+    assert saved_again == saved
 
 
 @pytest.mark.parametrize(
@@ -262,7 +251,7 @@ def test_edited_and_new_panels_are_marked_custom_in_a_section_with_overrides(ban
             __id__="s1",
             isPanelsAuto=False,
         ),
-        **bank,
+        bank=bank,
     )
 
     def edit(workspace):
@@ -271,7 +260,7 @@ def test_edited_and_new_panels_are_marked_custom_in_a_section_with_overrides(ban
 
     saved = fetch_then_save(spec, edit)
 
-    edited, untouched, added = sent_sections(saved)[0]["panels"]
+    edited, untouched, added = sections_of(saved)[0]["panels"]
     assert edited["isAuto"] is False
     assert "isAuto" not in untouched
     assert added["isAuto"] is False
@@ -284,7 +273,7 @@ def test_edited_panel_without_a_flag_keeps_none_in_a_plain_section():
 
     saved = fetch_then_save(spec, retitle_first_panel)
 
-    assert "isAuto" not in sent_sections(saved)[0]["panels"][0]
+    assert "isAuto" not in sections_of(saved)[0]["panels"][0]
 
 
 def test_infinity_and_nan_are_sent_as_null():
@@ -301,7 +290,7 @@ def test_infinity_and_nan_are_sent_as_null():
         raise AssertionError(f"{constant} is not JSON")
 
     sent = json.loads(payload, parse_constant=reject)
-    assert sent_sections(sent)[0]["panels"][1]["config"]["xAxisMax"] is None
+    assert sections_of(sent)[0]["panels"][1]["config"]["xAxisMax"] is None
 
 
 def test_payload_is_compact_utf8():
@@ -316,7 +305,9 @@ def test_payload_is_compact_utf8():
 
 
 def test_uninitialised_panel_bank_is_marked_ready_when_a_section_is_added():
-    spec = spec_with_sections(section("Hidden Panels", [], __id__="h1"), state=0)
+    spec = spec_with_sections(
+        section("Hidden Panels", [], __id__="h1"), bank={"state": 0}
+    )
 
     def add_section(workspace):
         workspace.sections = [
@@ -327,11 +318,13 @@ def test_uninitialised_panel_bank_is_marked_ready_when_a_section_is_added():
     saved = fetch_then_save(spec, add_section)
 
     assert saved["section"]["panelBankConfig"]["state"] == 1
-    assert [s["name"] for s in sent_sections(saved)] == ["Zeta", "Hidden Panels"]
+    assert [s["name"] for s in sections_of(saved)] == ["Zeta", "Hidden Panels"]
 
 
 def test_uninitialised_panel_bank_stays_uninitialised_when_sections_are_unchanged():
-    spec = spec_with_sections(section("Hidden Panels", [], __id__="h1"), state=0)
+    spec = spec_with_sections(
+        section("Hidden Panels", [], __id__="h1"), bank={"state": 0}
+    )
 
     def rename(workspace):
         workspace.name = "Renamed"

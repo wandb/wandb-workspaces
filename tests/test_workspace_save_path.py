@@ -15,7 +15,13 @@ from .fake_view_server import (
     load_workspace,
     save_workspace,
 )
-from .spec_harness import SPEC_FIXTURES_DIR, load_spec, minimal_spec, run_set
+from .spec_harness import (
+    SPEC_FIXTURES_DIR,
+    bank_section,
+    load_spec,
+    minimal_spec,
+    run_set,
+)
 
 APP_SPEC = load_spec(SPEC_FIXTURES_DIR / "app-panel-sandbox.json")
 
@@ -146,7 +152,7 @@ def test_editing_legacy_section_settings_writes_the_modern_block():
     legacy = {"xAxis": "_step", "smoothingWeight": 2, "colorRunNames": False}
     spec = minimal_spec()
     spec["section"]["panelBankConfig"]["sections"] = [
-        _bank_section("s1", "A", localPanelSettings=dict(legacy))
+        bank_section("s1", "A", localPanelSettings=dict(legacy))
     ]
     server = FakeViewServer(spec=spec)
     workspace = load_workspace(server)
@@ -162,58 +168,9 @@ def test_editing_legacy_section_settings_writes_the_modern_block():
 def test_an_unedited_legacy_workspace_is_sent_as_loaded():
     spec = minimal_spec(settings={"xAxis": "_step", "smoothingWeight": 2})
     spec["section"]["panelBankConfig"]["sections"] = [
-        _bank_section("s1", "A", localPanelSettings={"smoothingWeight": 1})
+        bank_section("s1", "A", localPanelSettings={"smoothingWeight": 1})
     ]
     assert fetch_then_save(copy.deepcopy(spec)) == spec
-
-
-def _bank_section(id, name, **overrides):
-    section = {
-        "__id__": id,
-        "name": name,
-        "isOpen": False,
-        "panels": [],
-        "sorted": 0,
-        "pinned": False,
-        "isPanelsAuto": False,
-    }
-    section.update(overrides)
-    return section
-
-
-def test_an_edited_panel_in_an_auto_section_is_marked_custom():
-    """The app's save keeps only `isAuto: false` panels in an auto section
-    and regenerates the rest, so the edit must mark the panel custom. The
-    untouched panel is sent as loaded, and so is everything on a second
-    save."""
-    panels = [
-        {
-            "__id__": "p1",
-            "viewType": "Run History Line Plot",
-            "config": {"chartTitle": "loss", "metrics": ["loss"], "xAxis": "_step"},
-        },
-        {
-            "__id__": "p2",
-            "viewType": "Run History Line Plot",
-            "config": {"chartTitle": "acc", "metrics": ["acc"], "xAxis": "_step"},
-        },
-    ]
-    spec = minimal_spec()
-    spec["section"]["panelBankConfig"]["sections"] = [
-        _bank_section("s1", "A", panels=panels, isPanelsAuto=True)
-    ]
-    server = FakeViewServer(spec=spec)
-    workspace = load_workspace(server)
-    workspace.sections[0].panels[0].title = "training loss"
-    save_workspace(server, workspace)
-    save_workspace(server, workspace)
-    first, second = server.saved_specs()
-
-    edited, untouched = first["section"]["panelBankConfig"]["sections"][0]["panels"]
-    assert edited["config"]["chartTitle"] == "training loss"
-    assert edited["isAuto"] is False
-    assert untouched == panels[1]
-    assert second == first
 
 
 def test_a_panel_or_section_put_in_place_of_another_takes_nothing_from_it():
@@ -227,8 +184,8 @@ def test_a_panel_or_section_put_in_place_of_another_takes_nothing_from_it():
     }
     spec = minimal_spec()
     spec["section"]["panelBankConfig"]["sections"] = [
-        _bank_section("s1", "A", panels=[panel]),
-        _bank_section("s2", "B", notModeled=1),
+        bank_section("s1", "A", panels=[panel]),
+        bank_section("s2", "B", notModeled=1),
     ]
 
     def replace(workspace):
@@ -344,8 +301,8 @@ def test_an_edit_lands_on_its_own_section_when_hidden_panels_was_loaded_first():
     permutation of the loaded ones; each edit must follow its section."""
     spec = minimal_spec()
     spec["section"]["panelBankConfig"]["sections"] = [
-        _bank_section("hp", "Hidden Panels", unmodeled="hp"),
-        _bank_section("a", "A", unmodeled="a"),
+        bank_section("hp", "Hidden Panels", unmodeled="hp"),
+        bank_section("a", "A", unmodeled="a"),
     ]
     server = FakeViewServer(spec=spec)
     workspace = load_workspace(server)
@@ -428,40 +385,6 @@ def test_legacy_filters_the_user_did_not_change_are_sent_as_stored():
     assert fetch_then_save(spec) == spec
     saved = fetch_then_save(spec, edit_the_query)
     assert saved["section"]["runSets"][0]["filters"] == LEGACY_FILTERS
-
-
-def test_an_edit_to_legacy_filters_writes_the_whole_filter_in_the_v2_format():
-    """The two rebuilds hold the filter as v2, so applying their difference
-    onto the stored legacy tree would leave the legacy root around v2 items.
-    The edited filter is written whole."""
-
-    def change_the_filter(workspace):
-        workspace.runset_settings.filters = "SummaryMetric('loss') <= 0.2"
-
-    saved = fetch_then_save(_spec_with_legacy_filters(), change_the_filter)
-
-    filters = saved["section"]["runSets"][0]["filters"]
-    assert filters["filterFormat"] == "filterV2"
-    assert "op" not in filters
-    [item] = filters["filters"]
-    assert item["key"] == {"section": "summary", "name": "loss"}
-    assert item["value"] == 0.2
-
-
-def test_a_condition_added_to_legacy_filters_is_joined_with_and():
-    """Written onto the legacy tree, the added condition would sit beside
-    the stored ones under the tree's OR root, and read back as `or`."""
-
-    def add_a_condition(workspace):
-        workspace.runset_settings.filters += " and Config('batch_size') == 32"
-
-    saved = fetch_then_save(_spec_with_legacy_filters(), add_a_condition)
-
-    reloaded = load_workspace(FakeViewServer(spec=saved))
-    assert reloaded.runset_settings.filters == (
-        'SummaryMetric("loss") <= 0.5 and Config("lr") == 0.01 '
-        'and Config("batch_size") == 32'
-    )
 
 
 def test_a_new_group_color_writes_the_id_of_a_run_set_stored_without_one():

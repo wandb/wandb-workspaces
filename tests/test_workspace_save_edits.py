@@ -27,7 +27,11 @@ from .fake_view_server import (
 )
 from .spec_harness import (
     SPEC_FIXTURES_DIR,
+    bank_section,
+    line_plot,
+    sections_of,
     spec_fixtures,
+    spec_with_sections,
     corpus_root,
     corpus_specs,
     diff_specs,
@@ -53,50 +57,18 @@ def _all_specs():
     return params
 
 
-def _bank_section(id, name, panels=(), **overrides):
-    section = {
-        "__id__": id,
-        "name": name,
-        "isOpen": False,
-        "panels": list(panels),
-        "sorted": 0,
-        "pinned": False,
-    }
-    section.update(overrides)
-    return section
-
-
-def _line_plot(id, title, **extra):
-    return {
-        "__id__": id,
-        "viewType": "Run History Line Plot",
-        "config": {"chartTitle": title, "metrics": ["loss"], "xAxis": "_step"},
-        **extra,
-    }
-
-
-def _sections(spec):
-    return spec["section"]["panelBankConfig"]["sections"]
-
-
-def _spec_with_sections(*sections, **section_overrides):
-    spec = minimal_spec(**section_overrides)
-    spec["section"]["panelBankConfig"]["sections"] = list(sections)
-    return spec
-
-
 # The three limits of the diff of rebuilds, now gone
 
 
 def test_a_panel_moved_to_another_section_keeps_what_the_sdk_does_not_model():
-    panel = _line_plot(
+    panel = line_plot(
         "p1",
         "loss",
         unmodelled={"kept": True},
         layout={"x": 0, "y": 0, "w": 12, "h": 6},
     )
-    spec = _spec_with_sections(
-        _bank_section("a", "A", [panel]), _bank_section("b", "B", [])
+    spec = spec_with_sections(
+        bank_section("a", "A", [panel]), bank_section("b", "B", [])
     )
 
     def move(workspace):
@@ -105,7 +77,7 @@ def test_a_panel_moved_to_another_section_keeps_what_the_sdk_does_not_model():
 
     saved = fetch_then_save(copy.deepcopy(spec), edit=move)
 
-    first, second = _sections(saved)
+    first, second = sections_of(saved)
     assert first["panels"] == []
     assert second["panels"] == [panel]
 
@@ -113,15 +85,15 @@ def test_a_panel_moved_to_another_section_keeps_what_the_sdk_does_not_model():
 def test_a_panel_moved_out_of_a_section_stored_without_an_id_keeps_what_the_sdk_does_not_model():
     """The rebuild gives such a section an id, so its panels cannot be found
     through the section's id."""
-    panel = _line_plot(
+    panel = line_plot(
         "p1",
         "loss",
         unmodelled={"kept": True},
         layout={"x": 0, "y": 0, "w": 12, "h": 6},
     )
-    source = _bank_section("a", "A", [panel])
+    source = bank_section("a", "A", [panel])
     del source["__id__"]
-    spec = _spec_with_sections(source, _bank_section("b", "B", []))
+    spec = spec_with_sections(source, bank_section("b", "B", []))
 
     def move(workspace):
         moved = workspace.sections[0].panels.pop(0)
@@ -129,7 +101,7 @@ def test_a_panel_moved_out_of_a_section_stored_without_an_id_keeps_what_the_sdk_
 
     saved = fetch_then_save(copy.deepcopy(spec), edit=move)
 
-    first, second = _sections(saved)
+    first, second = sections_of(saved)
     assert first["panels"] == []
     assert second["panels"] == [panel]
 
@@ -149,9 +121,9 @@ def test_a_run_set_edit_leaves_the_other_run_sets_as_loaded():
 
 
 def test_a_field_set_to_its_default_is_written_when_the_stored_spec_lacks_it():
-    section = _bank_section("a", "A")
+    section = bank_section("a", "A")
     del section["isOpen"]
-    spec = _spec_with_sections(section)
+    spec = spec_with_sections(section)
 
     def edit(workspace):
         assert workspace.sections[0].is_open is False
@@ -159,7 +131,7 @@ def test_a_field_set_to_its_default_is_written_when_the_stored_spec_lacks_it():
 
     saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
 
-    assert _sections(saved)[0]["isOpen"] is False
+    assert sections_of(saved)[0]["isOpen"] is False
     diff = diff_specs(spec, saved)
     assert [format_path(p) for p in diff.added] == [
         ".section.panelBankConfig.sections[0].isOpen"
@@ -185,23 +157,26 @@ def test_a_setting_set_to_its_default_writes_the_whole_modern_block():
 
 
 def test_assigning_a_whole_settings_object_writes_each_of_its_fields():
-    section = _bank_section("a", "A")
-    spec = _spec_with_sections(section)
+    section = bank_section("a", "A")
+    spec = spec_with_sections(section)
 
     def edit(workspace):
         workspace.sections[0].layout_settings = ws.SectionLayoutSettings()
 
     saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
 
-    assert _sections(saved)[0]["flowConfig"] == {"columnsPerPage": 3, "rowsPerPage": 2}
+    assert sections_of(saved)[0]["flowConfig"] == {
+        "columnsPerPage": 3,
+        "rowsPerPage": 2,
+    }
 
 
 # Identity
 
 
 def test_a_panel_removed_and_put_back_is_sent_as_loaded():
-    panel = _line_plot("p1", "loss", unmodelled=True)
-    spec = _spec_with_sections(_bank_section("a", "A", [panel]))
+    panel = line_plot("p1", "loss", unmodelled=True)
+    spec = spec_with_sections(bank_section("a", "A", [panel]))
 
     def edit(workspace):
         removed = workspace.sections[0].panels.pop()
@@ -211,6 +186,9 @@ def test_a_panel_removed_and_put_back_is_sent_as_loaded():
 
 
 # Where an edit lands: every path the save changed is under the part edited
+
+
+SECTIONS_PATH = ".section.panelBankConfig.sections"
 
 
 def _edit_section_flag(workspace):
@@ -273,6 +251,9 @@ def test_an_edit_changes_nothing_outside_its_own_part_of_the_spec(path, edit):
     diff = diff_specs(spec, saved)
     changed = [format_path(p) for p in diff.dropped + diff.changed + diff.added]
     assert changed, "the edit changed nothing"
+    if any(u.startswith(SECTIONS_PATH) for u in under):
+        # An edit to the sections also marks an uninitialised panel bank ready.
+        under.append(".section.panelBankConfig.state")
     outside = [p for p in changed if not any(p.startswith(u) for u in under)]
     assert outside == [], f"changed outside {under}: {outside}"
     assert len(write_errors(saved)) <= len(write_errors(spec))
@@ -429,8 +410,8 @@ def test_a_deep_copied_workspace_saves_like_the_original():
 
 
 def test_a_deep_copied_workspace_keeps_a_rearranged_section_list_rearranged():
-    spec = _spec_with_sections(
-        _bank_section("hp", "Hidden Panels"), _bank_section("a", "A")
+    spec = spec_with_sections(
+        bank_section("hp", "Hidden Panels"), bank_section("a", "A")
     )
     server = FakeViewServer(spec=copy.deepcopy(spec))
     workspace = load_workspace(server)
@@ -439,7 +420,7 @@ def test_a_deep_copied_workspace_keeps_a_rearranged_section_list_rearranged():
     save_workspace(server, workspace)
     [saved] = server.saved_specs()
 
-    assert [s["name"] for s in _sections(saved)] == ["A", "Added", "Hidden Panels"]
+    assert [s["name"] for s in sections_of(saved)] == ["A", "Added", "Hidden Panels"]
 
 
 def test_assigning_an_object_back_to_itself_is_not_an_edit():
@@ -463,7 +444,7 @@ def test_assigning_an_object_back_to_itself_is_not_an_edit():
 
 
 def test_a_copied_panel_is_new_content_with_its_own_id():
-    spec = _spec_with_sections(_bank_section("a", "A", [_line_plot("p1", "loss")]))
+    spec = spec_with_sections(bank_section("a", "A", [line_plot("p1", "loss")]))
 
     def edit(workspace):
         panel = workspace.sections[0].panels[0]
@@ -472,21 +453,21 @@ def test_a_copied_panel_is_new_content_with_its_own_id():
 
     saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
 
-    ids = [p["__id__"] for p in _sections(saved)[0]["panels"]]
+    ids = [p["__id__"] for p in sections_of(saved)[0]["panels"]]
     assert ids[0] == "p1"
     assert len(set(ids)) == 3
 
 
 def test_a_copied_section_keeps_its_content_under_a_fresh_id():
-    section = _bank_section("a", "A", [_line_plot("p1", "loss")], unmodelled=1)
-    spec = _spec_with_sections(section)
+    section = bank_section("a", "A", [line_plot("p1", "loss")], unmodelled=1)
+    spec = spec_with_sections(section)
 
     def edit(workspace):
         workspace.sections.append(copy.deepcopy(workspace.sections[0]))
 
     saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
 
-    original, duplicate = _sections(saved)
+    original, duplicate = sections_of(saved)
     assert original == section
     assert duplicate["__id__"] != "a"
     assert duplicate["unmodelled"] == 1
@@ -496,8 +477,8 @@ def test_a_copied_section_keeps_its_content_under_a_fresh_id():
 def test_an_edit_elsewhere_does_not_move_hidden_panels():
     """A section list left as loaded keeps the stored order, even with
     Hidden Panels first; only a change to the list puts it last."""
-    spec = _spec_with_sections(
-        _bank_section("hp", "Hidden Panels"), _bank_section("a", "A")
+    spec = spec_with_sections(
+        bank_section("hp", "Hidden Panels"), bank_section("a", "A")
     )
     server = FakeViewServer(spec=copy.deepcopy(spec))
     workspace = load_workspace(server)
@@ -507,8 +488,8 @@ def test_an_edit_elsewhere_does_not_move_hidden_panels():
     save_workspace(server, workspace)
 
     edited, added = server.saved_specs()
-    assert [s["name"] for s in _sections(edited)] == ["Hidden Panels", "A"]
-    assert [s["name"] for s in _sections(added)] == ["A", "Added", "Hidden Panels"]
+    assert [s["name"] for s in sections_of(edited)] == ["Hidden Panels", "A"]
+    assert [s["name"] for s in sections_of(added)] == ["A", "Added", "Hidden Panels"]
 
 
 def test_an_unknown_point_visualization_method_warns_and_shows_the_default(monkeypatch):
@@ -530,8 +511,8 @@ def test_a_section_block_holding_only_ref_is_filled_from_the_legacy_block():
     and keeps the `ref`."""
     legacy = {"xAxis": "_step", "smoothingWeight": 2}
     ref = {"type": "panelSettings", "viewID": "v", "id": "r"}
-    spec = _spec_with_sections(
-        _bank_section(
+    spec = spec_with_sections(
+        bank_section(
             "a", "A", localPanelSettings=dict(legacy), sectionSettings={"ref": ref}
         )
     )
@@ -541,7 +522,7 @@ def test_a_section_block_holding_only_ref_is_filled_from_the_legacy_block():
 
     saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
 
-    assert _sections(saved)[0]["sectionSettings"] == {
+    assert sections_of(saved)[0]["sectionSettings"] == {
         "ref": ref,
         "linePlot": {**legacy, "smoothingWeight": 7},
     }
@@ -551,8 +532,8 @@ def test_a_section_block_holding_only_ref_shows_the_legacy_settings():
     """The app migrates the legacy block into a `sectionSettings` that holds
     only `ref`, so those are the settings the section shows."""
     ref = {"type": "panelSettings", "viewID": "v", "id": "r"}
-    spec = _spec_with_sections(
-        _bank_section(
+    spec = spec_with_sections(
+        bank_section(
             "a",
             "A",
             localPanelSettings={"xAxis": "_step", "smoothingWeight": 2},
@@ -581,7 +562,7 @@ def test_a_default_that_is_the_absence_of_a_key_writes_no_key():
 
 
 def test_a_copy_keeps_its_id_on_the_next_save():
-    spec = _spec_with_sections(_bank_section("a", "A", [_line_plot("p1", "loss")]))
+    spec = spec_with_sections(bank_section("a", "A", [line_plot("p1", "loss")]))
     server = FakeViewServer(spec=copy.deepcopy(spec))
     workspace = load_workspace(server)
     workspace.sections.append(copy.deepcopy(workspace.sections[0]))
@@ -594,8 +575,8 @@ def test_a_copy_keeps_its_id_on_the_next_save():
 
 
 def test_the_section_order_a_save_wrote_is_kept_by_the_next_save():
-    spec = _spec_with_sections(
-        _bank_section("hp", "Hidden Panels"), _bank_section("a", "A")
+    spec = spec_with_sections(
+        bank_section("hp", "Hidden Panels"), bank_section("a", "A")
     )
     server = FakeViewServer(spec=copy.deepcopy(spec))
     workspace = load_workspace(server)
@@ -605,5 +586,5 @@ def test_the_section_order_a_save_wrote_is_kept_by_the_next_save():
     save_workspace(server, workspace)
 
     added, edited = server.saved_specs()
-    assert [s["name"] for s in _sections(added)] == ["A", "Added", "Hidden Panels"]
-    assert [s["name"] for s in _sections(edited)] == ["A", "Added", "Hidden Panels"]
+    assert [s["name"] for s in sections_of(added)] == ["A", "Added", "Hidden Panels"]
+    assert [s["name"] for s in sections_of(edited)] == ["A", "Added", "Hidden Panels"]
