@@ -1009,31 +1009,11 @@ class Workspace(Base):
         default=None, init=False, repr=False
     )
 
-    # A save starts from the spec as loaded and applies the user's edits onto
-    # it (see _spec_edits). `_loaded_spec` is that spec; `_loaded_rebuild` is
-    # what `_save.rebuilt_spec` returned right after loading, so a save can tell an
-    # edit from a default. Both are None for a workspace made in the SDK until
-    # its first save.
-    _loaded_spec: Optional[dict] = Field(default=None, init=False, repr=False)
-    _loaded_rebuild: Optional[dict] = Field(default=None, init=False, repr=False)
-    # The run set's `selections` as loaded. With `root: 0` the tree lists the
-    # visible runs, so a save edits that list instead of writing hidden runs.
-    _stashed_selections: Optional[dict] = Field(default=None, init=False, repr=False)
-    # Which runs were hidden when loaded, so a save knows which the user changed.
-    _loaded_run_disabled: Dict[str, bool] = Field(
-        default_factory=dict, init=False, repr=False
-    )
+    # What the workspace was last loaded or saved as: a save applies the
+    # user's edits since then onto that spec (see `_save.Baseline`).
+    _baseline: Any = Field(default_factory=_save.Baseline, init=False, repr=False)
     # The `__id__` of the Hidden Panels section a new workspace gets on save.
     _hidden_panels_id: Optional[str] = Field(default=None, init=False, repr=False)
-    # The ids of `sections` as last loaded or saved, and the order the stored
-    # spec holds them in, as indexes into `sections`. While the user leaves
-    # the list alone a save keeps that order (see `_save.section_order`).
-    _loaded_section_ids: Optional[LList[str]] = Field(
-        default=None, init=False, repr=False
-    )
-    _loaded_section_order: LList[int] = Field(
-        default_factory=list, init=False, repr=False
-    )
     # The id given to a copy: a section or panel whose `__id__` an earlier one
     # of the same save already has. Keyed by that id and how many earlier
     # ones have it, so the copy keeps its id from save to save.
@@ -1275,18 +1255,18 @@ class Workspace(Base):
         obj._stashed_custom_panel_dumps = {
             key: dump for key, (_, dump) in obj._custom_panel_index().items()
         } or None
-        obj._stashed_selections = selections.model_dump(by_alias=True)
-        obj._loaded_run_disabled = {
-            run_id: settings.disabled for run_id, settings in run_settings.items()
-        }
         if model.raw_spec is not None:
-            obj._loaded_spec = model.raw_spec
+            loaded_spec = model.raw_spec
         else:
-            obj._loaded_spec = model.spec.model_dump(by_alias=True, exclude_none=True)
-        obj._loaded_section_ids = [s._ensure_id() for s in obj.sections]
-        obj._loaded_section_order = list(range(len(obj.sections)))
-        obj._loaded_rebuild = _save.rebuilt_spec(obj)
-        _fields_set.clear(_save.tracked_objects(obj))
+            loaded_spec = model.spec.model_dump(by_alias=True, exclude_none=True)
+        _save.record_load(
+            obj,
+            loaded_spec,
+            selections=selections.model_dump(by_alias=True),
+            run_disabled={
+                run_id: settings.disabled for run_id, settings in run_settings.items()
+            },
+        )
         return obj
 
     def _custom_panel_index(self) -> Dict[str, Tuple[Optional[str], dict]]:
@@ -1364,7 +1344,7 @@ class Workspace(Base):
         # A workspace made in the SDK gets one on its first save and keeps it
         # on every save after, as the saved spec holds it but `sections` does
         # not; a loaded workspace without one is left as it is.
-        if not hidden and (self._loaded_spec is None or self._hidden_panels_id):
+        if not hidden and (self._baseline.spec is None or self._hidden_panels_id):
             if not self._hidden_panels_id:
                 object.__setattr__(self, "_hidden_panels_id", _generate_name())
             hidden = [
@@ -1386,7 +1366,7 @@ class Workspace(Base):
         saved that way, it lists the visible runs, and a save keeps the loaded
         tree and applies only the visibility changes the user made."""
         run_settings = self.runset_settings.run_settings
-        stashed = self._stashed_selections
+        stashed = self._baseline.selections
         if not stashed or stashed.get("root") != 0:
             return internal.RunsetSelections(
                 tree=[run_id for run_id, s in run_settings.items() if s.disabled]
@@ -1396,7 +1376,7 @@ class Workspace(Base):
         changed = {
             run_id
             for run_id, s in run_settings.items()
-            if s.disabled != self._loaded_run_disabled.get(run_id, True)
+            if s.disabled != self._baseline.run_disabled.get(run_id, True)
         }
         if changed and not all(isinstance(item, str) for item in tree):
             wandb.termwarn(
@@ -1595,10 +1575,10 @@ class Workspace(Base):
     def _upsert(self, view: internal.View) -> None:
         rebuilt, view.raw_spec = _save.spec_to_save(self, view)
         resp = _api.upsert_view2(view)
-        # Recording the save replaces `_loaded_spec` with the spec just sent.
+        # Recording the save replaces the baseline spec with the spec just sent.
         # The schema check compares against the spec from before the save, to
         # tell what this save wrote from what was already stored, so keep it.
-        spec_before_save = self._loaded_spec
+        spec_before_save = self._baseline.spec
         # The server has the save: record it before the check, which may fail.
         self._set_saved_view(resp["upsertView"]["view"], view.raw_spec, rebuilt)
         _save.warn_write_errors(view.raw_spec, spec_before_save)
@@ -1618,11 +1598,7 @@ class Workspace(Base):
         # does not conflict with itself.
         self._internal_updated_at = saved.get("updatedAt")
         # The next save starts from what was just stored.
-        self._loaded_spec = spec
-        self._loaded_rebuild = rebuilt
-        self._loaded_section_order = _save.section_order(self)
-        self._loaded_section_ids = [s._ensure_id() for s in self.sections]
-        _fields_set.clear(_save.tracked_objects(self))
+        _save.record_save(self, spec, rebuilt)
 
     def save_as_new_view(self):
         """

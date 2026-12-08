@@ -1,15 +1,18 @@
 """How the spec a save sends is assembled.
 
 For a workspace made in the SDK that is the rebuilt spec: what its objects
-describe, in the shape the app writes. For a loaded workspace it is the spec
-as loaded with the user's edits applied (`_spec_edits`), so everything the
-SDK does not model is sent back as it was stored. `spec_to_save` is the
+describe, in the shape the app writes. For a loaded workspace it is a
+three-way merge (`_spec_edits`): the spec as loaded, with the difference
+between the SDK's rebuild at load (the base, kept in `Baseline`) and its
+rebuild now applied onto it, so everything the SDK does not model is sent
+back as it was stored. `spec_to_save` is the
 entry point; the rest are its steps, in the order it takes them.
 """
 
 from __future__ import annotations
 
 import copy
+import dataclasses
 import importlib.metadata
 import logging
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
@@ -39,28 +42,82 @@ HIDDEN_PANELS = "Hidden Panels"
 DEFAULT_PANEL_LAYOUT = internal.Layout().model_dump(by_alias=True)
 
 
+@dataclasses.dataclass(frozen=True)
+class Baseline:
+    """What a workspace was last loaded or saved as: what a save compares
+    with to tell what the user changed. One object, replaced whole by
+    `record_load` and `record_save`. A workspace made in the SDK has an
+    empty one until its first save."""
+
+    # The spec as stored, and what `rebuilt_spec` returned for it then, so
+    # a save can tell an edit from a default.
+    spec: Optional[dict] = None
+    rebuild: Optional[dict] = None
+    # The ids of the sections then, and the order the stored spec holds
+    # them in, as indexes into `sections` (see `section_order`).
+    section_ids: Optional[List[str]] = None
+    section_order: List[int] = dataclasses.field(default_factory=list)
+    # The run set's `selections` as loaded, and which runs were hidden: with
+    # `root: 0` the tree lists the visible runs, and a save edits that list.
+    selections: Optional[dict] = None
+    run_disabled: Dict[str, bool] = dataclasses.field(default_factory=dict)
+
+
+def record_load(
+    workspace: Workspace,
+    spec: dict,
+    selections: dict,
+    run_disabled: Dict[str, bool],
+) -> None:
+    """Make the workspace's baseline what was just loaded."""
+    baseline = Baseline(
+        spec=spec,
+        section_ids=[s._ensure_id() for s in workspace.sections],
+        section_order=list(range(len(workspace.sections))),
+        selections=selections,
+        run_disabled=run_disabled,
+    )
+    # The rebuild reads the section order from the baseline.
+    workspace._baseline = baseline
+    workspace._baseline = dataclasses.replace(baseline, rebuild=rebuilt_spec(workspace))
+    _fields_set.clear(tracked_objects(workspace))
+
+
+def record_save(workspace: Workspace, spec: dict, rebuilt: dict) -> None:
+    """Make the workspace's baseline what was just saved, so the next save
+    starts from it. What was loaded about the run selection is kept."""
+    workspace._baseline = dataclasses.replace(
+        workspace._baseline,
+        spec=spec,
+        rebuild=rebuilt,
+        section_order=section_order(workspace),
+        section_ids=[s._ensure_id() for s in workspace.sections],
+    )
+    _fields_set.clear(tracked_objects(workspace))
+
+
 def spec_to_save(workspace: Workspace, view: internal.View) -> Tuple[dict, dict]:
     """`(rebuilt, spec)`: what the SDK's objects describe, and the spec to
     send. For a loaded workspace that is the loaded spec with the user's
     edits applied, so fields the SDK does not model survive; for a new one
     it is the rebuilt spec."""
     rebuilt = rebuilt_spec(workspace, view)
-    if workspace._loaded_spec is None or workspace._loaded_rebuild is None:
+    baseline = workspace._baseline
+    if baseline.spec is None or baseline.rebuild is None:
         spec = rebuilt
     else:
         # An edit to a setting must write the whole modern block the app
         # would migrate the stored legacy block to, not the SDK's dump of
         # it: seed that block, apply the edits, and take the seed back
         # out where no edit reached it.
-        loaded = copy.deepcopy(workspace._loaded_spec)
-        seeds = _modern_settings.seed_modern_blocks(loaded)
+        loaded = copy.deepcopy(baseline.spec)
+        _modern_settings.seed_modern_blocks(loaded)
         # The SDK models the first run set only; the others are sent as
         # loaded.
-        other_run_sets = loaded["section"]["runSets"][1:]
-        del loaded["section"]["runSets"][1:]
+        run_sets = _RunSets(loaded, baseline.rebuild)
         spec = _spec_edits.apply_edits(
             loaded,
-            workspace._loaded_rebuild,
+            baseline.rebuild,
             rebuilt,
             moved=loaded_items_by_id(workspace, loaded, rebuilt),
             aliases={
@@ -71,19 +128,50 @@ def spec_to_save(workspace: Workspace, view: internal.View) -> Tuple[dict, dict]
         if spec is loaded:
             spec = dict(loaded)
         _spec_edits.force_paths(spec, rebuilt, paths_set(workspace))
-        write_edited_legacy_filters(spec, workspace._loaded_rebuild, rebuilt)
-        write_run_set_id_for_new_group_colors(spec, workspace._loaded_rebuild, rebuilt)
-        keep_stored_column_order(
-            spec, workspace._loaded_spec, workspace._loaded_rebuild, rebuilt
-        )
-        spec["section"] = {
-            **spec["section"],
-            "runSets": list(spec["section"]["runSets"]) + other_run_sets,
-        }
-        _modern_settings.unseed_untouched(spec, seeds)
+        write_edited_legacy_filters(spec, baseline.rebuild, rebuilt)
+        write_run_set_id_for_new_group_colors(spec, baseline.rebuild, rebuilt)
+        keep_stored_column_order(spec, baseline.spec, baseline.rebuild, rebuilt)
+        run_sets.restore(spec)
+        _modern_settings.unseed_untouched(spec)
         mark_edited_auto_panels(workspace, spec)
         mark_ready_when_sections_edited(workspace, spec)
     return rebuilt, without_invalid_colors(workspace, spec)
+
+
+class _RunSets:
+    """Leaves only the first run set in `loaded` for the merge, and puts the
+    others back afterwards as they were stored.
+
+    A spec stored with no first run set gets the one the SDK rebuilt at
+    load, so an edit to the run set has somewhere to land; when no edit
+    reached it, the spec gets back what it stored there."""
+
+    _ABSENT = object()
+
+    def __init__(self, loaded: dict, loaded_rebuild: dict) -> None:
+        section = loaded["section"]
+        stored = section.get("runSets", self._ABSENT)
+        self.others: list = []
+        self.stored: Any = self._ABSENT
+        self.seed: Optional[list] = None
+        if isinstance(stored, list) and stored:
+            self.others = stored[1:]
+            del stored[1:]
+        else:
+            self.stored = stored
+            self.seed = copy.deepcopy(loaded_rebuild["section"]["runSets"][:1])
+            section["runSets"] = copy.deepcopy(self.seed)
+
+    def restore(self, spec: dict) -> None:
+        section = dict(spec["section"])
+        first = list(section["runSets"])
+        if self.seed is None or first != self.seed:
+            section["runSets"] = first + self.others
+        elif self.stored is self._ABSENT:
+            del section["runSets"]
+        else:
+            section["runSets"] = self.stored
+        spec["section"] = section
 
 
 FILTERS_PATH = ("section", "runSets", 0, "filters")
@@ -251,8 +339,9 @@ def section_order(workspace: Workspace) -> List[int]:
     keeps the stored order, Hidden Panels wherever it was, so an edit
     elsewhere does not move sections about."""
     sections = workspace.sections
-    if [s._ensure_id() for s in sections] == workspace._loaded_section_ids:
-        return list(workspace._loaded_section_order)
+    baseline = workspace._baseline
+    if [s._ensure_id() for s in sections] == baseline.section_ids:
+        return list(baseline.section_order)
     indexes = range(len(sections))
     return [i for i in indexes if sections[i].name != HIDDEN_PANELS] + [
         i for i in indexes if sections[i].name == HIDDEN_PANELS
@@ -288,7 +377,7 @@ def loaded_items_by_id(
 
     sections = bank_sections
     loaded_sections = sections(loaded)
-    before_sections = sections(workspace._loaded_rebuild or {})
+    before_sections = sections(workspace._baseline.rebuild or {})
     loaded_lists = [loaded_sections]
     before_lists = [before_sections]
     # Paired as the merge pairs them, not by id alone: the rebuild gives an
@@ -351,7 +440,7 @@ def mark_ready_when_sections_edited(workspace: Workspace, spec: dict) -> None:
     bank = spec["section"].get("panelBankConfig")
     if not isinstance(bank, dict) or bank.get("state") == PANEL_BANK_READY:
         return
-    if bank_sections(spec) != bank_sections(workspace._loaded_spec or {}):
+    if bank_sections(spec) != bank_sections(workspace._baseline.spec or {}):
         bank["state"] = PANEL_BANK_READY
 
 
@@ -369,7 +458,7 @@ def mark_edited_auto_panels(workspace: Workspace, spec: dict) -> None:
 
     Sections and panels pair with their loaded counterparts as the merge
     pairs them: by id, and in order where they have none."""
-    loaded_sections = bank_sections(workspace._loaded_spec or {})
+    loaded_sections = bank_sections(workspace._baseline.spec or {})
     sections = bank_sections(spec)
     section_pairs = _spec_edits.pair_loaded(loaded_sections, sections)
     for section, loaded_index in zip(sections, section_pairs):

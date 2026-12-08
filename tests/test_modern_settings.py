@@ -1,6 +1,8 @@
 """The legacy settings migration, checked against the pinned schema."""
 
 import copy
+
+from wandb_workspaces.workspaces._spec_edits import set_at
 import json
 
 import jsonschema
@@ -111,7 +113,7 @@ def test_seeds_are_the_app_migration_and_are_undone_where_no_edit_reached():
     }
     original = copy.deepcopy(spec)
 
-    seeds = ms.seed_modern_blocks(spec)
+    ms.seed_modern_blocks(spec)
 
     section = spec["section"]
     assert section["workspaceSettings"] == {
@@ -123,5 +125,27 @@ def test_seeds_are_the_app_migration_and_are_undone_where_no_edit_reached():
     assert bank_sections[0]["sectionSettings"] == {"linePlot": {"smoothingWeight": 2}}
     assert bank_sections[1] == original["section"]["panelBankConfig"]["sections"][1]
 
-    ms.unseed_untouched(spec, seeds)
+    ms.unseed_untouched(spec)
     assert spec == original
+
+
+def test_a_seed_is_taken_back_out_of_a_copy_of_the_spec_but_not_once_written_into():
+    spec = {
+        "section": {
+            "settings": {"xAxis": "_step"},
+            "panelBankConfig": {
+                "sections": [{"localPanelSettings": {"smoothingWeight": 2}}]
+            },
+        }
+    }
+    original = copy.deepcopy(spec)
+    ms.seed_modern_blocks(spec)
+
+    copied = copy.deepcopy(spec)
+    ms.unseed_untouched(copied)
+    assert copied == original
+
+    set_at(spec, ("section", "workspaceSettings", "linePlot", "xAxis"), "_runtime")
+    ms.unseed_untouched(spec)
+    assert spec["section"]["workspaceSettings"] == {"linePlot": {"xAxis": "_runtime"}}
+    assert "sectionSettings" not in spec["section"]["panelBankConfig"]["sections"][0]

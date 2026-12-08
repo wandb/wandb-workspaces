@@ -5,16 +5,24 @@ spec from them on save, as the SDK did, drops every field they do not model
 and resets every field they fill with a default. Instead, a save starts from
 the spec as loaded and changes only what the user changed.
 
-`apply_edits(loaded, before, after)` takes the spec as loaded, what the SDK
-rebuilds from the public objects right after loading (`before`), and what it
-rebuilds at save time (`after`). Where `before` and `after` agree, the loaded
-value is kept, whatever it is. Where they differ, the user made an edit, and
-`after` wins at that path. Keys the SDK does not model are never in `before`
-or `after`, so they pass through.
+This is a three-way merge. `apply_edits(loaded, before, after)` takes the
+spec as loaded, what the SDK rebuilds from the public objects right after
+loading (`before`, the base), and what it rebuilds at save time (`after`).
+Where `before` and `after` agree, the loaded value is kept, whatever it is.
+Where they differ, the user made an edit, and `after` wins at that path.
+Keys the SDK does not model are never in `before` or `after`, so they pass
+through. It differs from a merge of three versions of one document in two
+ways: the base is the SDK's partial view of the loaded spec, not the spec
+itself, and only one side is ever edited, so there are no conflicts to
+resolve. (A change made on the server since the load is refused by the
+server, not merged.)
 
-Lists of objects (sections, panels, run sets) are matched by their `__id__`
-or `id`, falling back to equality and then to position, so a panel the user
-reordered or a section they renamed keeps the fields the SDK does not model.
+Lists are merged by keyed reconciliation: the items of `before` and `after`
+are matched by a key, not by position, and each matched pair is merged. The
+key of a section, panel or run set is its `__id__` or `id`, and a scalar is
+its own key. An item with no key falls back to equality and then to
+position. So a panel the user reordered or a section they renamed keeps the
+fields the SDK does not model, and an item whose key is new is new content.
 An item that left its list for another one (a panel moved to another section)
 is found through `moved` (see `moved_items`), so it keeps them too. A copy,
 which the rebuild gives an id of its own, is found through `aliases`: it
@@ -24,7 +32,8 @@ starts from the item it was copied from, under its own id.
 the value the SDK already showed for it, when the loaded spec lacks the key.
 """
 
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from collections import deque
+from typing import Any, Deque, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 ID_KEYS = ("__id__", "id")
 
@@ -42,7 +51,8 @@ def apply_edits(
     moved: Optional[Moved] = None,
     aliases: Optional[Aliases] = None,
 ) -> Any:
-    """`loaded` with the changes between `before` and `after` applied."""
+    """`loaded` with the changes between `before` and `after` applied: the
+    three-way merge of the module docstring, with `before` as the base."""
     if before == after:
         return loaded
     if (
@@ -73,6 +83,16 @@ def apply_edits(
     return after
 
 
+class _Source(NamedTuple):
+    """Where an item of a saved list comes from: the item as loaded and its
+    rebuild right after loading. For a copy, `copy_of` is the id of the item
+    it was copied from, which `loaded` and `before` then describe."""
+
+    loaded: Any
+    before: Any
+    copy_of: Optional[ItemId] = None
+
+
 def _apply_list_edits(
     loaded: list,
     before: list,
@@ -80,46 +100,141 @@ def _apply_list_edits(
     moved: Optional[Moved],
     aliases: Optional[Aliases],
 ) -> list:
+    sources = _sources(loaded, before, after, moved, aliases)
+    return [
+        _merge_item(item, source, moved, aliases)
+        for item, source in zip(after, sources)
+    ]
+
+
+def _sources(
+    loaded: list,
+    before: list,
+    after: list,
+    moved: Optional[Moved],
+    aliases: Optional[Aliases],
+) -> List[Optional[_Source]]:
+    """The plan for a list: for each item of `after`, the loaded item it
+    starts from, or None for new content. An item is found in its own list
+    by its key, and otherwise among the items of the other lists (`moved`)
+    or as a copy (`aliases`). Decided for the whole list before anything is
+    merged, and
+    without changing `moved`, so the result does not depend on the order
+    the lists of a spec are visited in."""
     pairs = pair_loaded(loaded, before)
-    positional = len(loaded) == len(before) == len(after)
-    used: Set[int] = set()
-    merged = []
-    for index, item in enumerate(after):
-        j = _match(item, before, used)
-        item_id = _item_id(item) if j is None else None
-        if item_id is not None and moved and item_id in moved:
-            # The item came from another list: apply its edits onto the item
-            # it was loaded as. Popped, so it is used once.
-            loaded_item, before_item = moved.pop(item_id)
-            merged.append(apply_edits(loaded_item, before_item, item, moved, aliases))
-            continue
-        original = aliases.get(item_id) if item_id is not None and aliases else None
-        if item_id is not None and original is not None and moved and original in moved:
-            # A copy: the item it was copied from with the copy's edits,
-            # under the copy's own id. The original stays in `moved`.
-            key, own_id = item_id
-            loaded_item, before_item = moved[original]
-            copied = apply_edits(
-                loaded_item, before_item, {**item, key: original[1]}, moved, aliases
-            )
-            merged.append({**copied, key: own_id})
-            continue
-        if j is None and item_id is None and positional and index not in used:
-            # Only an item with no id pairs by position. One with an id that
-            # matched nothing is new content, and takes nothing from the item
-            # it replaced.
-            j = index
+    matches = _match_before(before, after, positional=len(loaded) == len(before))
+    sources: List[Optional[_Source]] = []
+    for item, j in zip(after, matches):
         if j is None:
-            merged.append(item)
+            sources.append(_source_elsewhere(item, moved, aliases))
             continue
-        used.add(j)
         k = pairs[j]
-        merged.append(
-            apply_edits(loaded[k], before[j], item, moved, aliases)
-            if k is not None
-            else item
-        )
-    return merged
+        sources.append(_Source(loaded[k], before[j]) if k is not None else None)
+    return sources
+
+
+def _match_before(before: list, after: list, positional: bool) -> List[Optional[int]]:
+    """Keyed reconciliation of two lists: for each item of `after`, the
+    index of the item of `before` it is, or None. An item with an id matches the item with that id; one without
+    matches an equal item, each item of `before` matching once. With
+    `positional`, when the lists have the same length, an item with no id
+    that is still unmatched takes the item at its own index if nothing else
+    matched it. An item with an id that matched nothing is new content, and
+    takes nothing from the item it replaced."""
+    by_key: Dict[Any, Deque[int]] = {}
+    unkeyed: List[int] = []
+    for j, candidate in enumerate(before):
+        found, key = _match_key(candidate)
+        if found:
+            by_key.setdefault(key, deque()).append(j)
+        else:
+            unkeyed.append(j)
+    matches: List[Optional[int]] = []
+    for item in after:
+        found, key = _match_key(item)
+        match: Optional[int] = None
+        if found:
+            queue = by_key.get(key)
+            if queue:
+                match = queue.popleft()
+        else:
+            # A dict or list with no id: compared with the others like it.
+            for position, j in enumerate(unkeyed):
+                if before[j] == item:
+                    match = unkeyed.pop(position)
+                    break
+        matches.append(match)
+    if positional and len(before) == len(after):
+        taken = {j for j in matches if j is not None}
+        for index, item in enumerate(after):
+            if matches[index] is None and index not in taken and _item_id(item) is None:
+                matches[index] = index
+                taken.add(index)
+    return matches
+
+
+def _match_key(item: Any) -> Tuple[bool, Any]:
+    """`(found, key)`: the key an item is reconciled by, which two items
+    share exactly when they match. An item with an id or a scalar has one."""
+    item_id = _item_id(item)
+    if item_id is not None:
+        return True, ("id", item_id)
+    if isinstance(item, (dict, list)):
+        return False, None
+    return True, ("value", item)
+
+
+def _source_elsewhere(
+    item: Any, moved: Optional[Moved], aliases: Optional[Aliases]
+) -> Optional[_Source]:
+    """The source of an item that is not from its own list: one that came
+    from another list, or a copy of one, wherever the original now is."""
+    item_id = _item_id(item)
+    if item_id is None or not moved:
+        return None
+    if item_id in moved:
+        return _Source(*moved[item_id])
+    original = aliases.get(item_id) if aliases else None
+    if original is not None and original in moved:
+        return _Source(*moved[original], copy_of=original)
+    return None
+
+
+def _merge_item(
+    item: Any,
+    source: Optional[_Source],
+    moved: Optional[Moved],
+    aliases: Optional[Aliases],
+) -> Any:
+    if source is None:
+        return _new_item(item, moved, aliases)
+    if source.copy_of is None:
+        return apply_edits(source.loaded, source.before, item, moved, aliases)
+    # A copy: the item it was copied from with the copy's edits, under the
+    # copy's own id.
+    key, own_id = source.copy_of[0], item[source.copy_of[0]]
+    copied = apply_edits(
+        source.loaded,
+        source.before,
+        {**item, key: source.copy_of[1]},
+        moved,
+        aliases,
+    )
+    return {**copied, key: own_id}
+
+
+def _new_item(item: Any, moved: Optional[Moved], aliases: Optional[Aliases]) -> Any:
+    """`item`, which is new to its list, with the items in its own lists
+    resolved: a new section may hold a panel moved or copied out of a loaded
+    one, and that panel still starts from what it was loaded as."""
+    if not isinstance(item, dict) or not (moved or aliases):
+        return item
+    return {
+        key: _apply_list_edits([], [], value, moved, aliases)
+        if isinstance(value, list)
+        else value
+        for key, value in item.items()
+    }
 
 
 def moved_items(
@@ -171,25 +286,11 @@ def pair_loaded(loaded: list, before: list) -> List[Optional[int]]:
         if match is not None:
             taken.add(match)
     if len(loaded) == len(before):
-        free = [index for index in range(len(loaded)) if index not in taken]
+        free = (index for index in range(len(loaded)) if index not in taken)
         for j, match in enumerate(pairs):
             if match is None:
-                pairs[j] = free.pop(0)
+                pairs[j] = next(free)
     return pairs
-
-
-def _match(item: Any, before: list, used: Set[int]) -> Optional[int]:
-    item_id = _item_id(item)
-    if item_id is not None:
-        for j, candidate in enumerate(before):
-            if j not in used and _item_id(candidate) == item_id:
-                return j
-        # An id with no counterpart is new content.
-        return None
-    for j, candidate in enumerate(before):
-        if j not in used and candidate == item:
-            return j
-    return None
 
 
 def _item_id(item: Any) -> Optional[Tuple[str, str]]:
@@ -217,9 +318,9 @@ def force_paths(merged: Any, after: Any, paths: Iterable[Tuple[Any, ...]]) -> No
 def set_at(spec: Any, path: Tuple[Any, ...], value: Any) -> None:
     """Set `path` in `spec` to `value`, creating the dicts on the way. The
     dicts along the path are replaced by copies, so a node the overlay kept
-    as loaded is no longer the same object once something under it is
-    written: that is how a seeded settings block is told apart from one no
-    edit reached (see _modern_settings.unseed_untouched)."""
+    as loaded is not written into: a copy and its original may share
+    it, and a seeded settings block must stop being one once something
+    under it is written (see _modern_settings.SeededBlock)."""
     node = _detached(spec, path[:-1])
     if node is None:
         return

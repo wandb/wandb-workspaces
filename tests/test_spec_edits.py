@@ -1,5 +1,6 @@
 """Applying a workspace's edits onto the spec it was loaded from."""
 
+from wandb_workspaces.workspaces import _spec_edits
 from wandb_workspaces.workspaces._spec_edits import (
     apply_edits,
     format_path_lines,
@@ -184,3 +185,65 @@ def test_format_path_lines_puts_each_path_on_its_own_line():
     assert format_path_lines(paths, limit=2) == (
         "  .section.runSets[0].id\n  .vizExpanded\n  and 1 more"
     )
+
+
+def test_an_item_matched_by_equality_is_not_also_taken_by_position():
+    loaded = [{"name": "a", "extra": 1}, {"name": "b", "extra": 2}]
+    before = [{"name": "a"}, {"name": "b"}]
+    after = [{"name": "c"}, {"name": "a"}]
+
+    assert apply_edits(loaded, before, after) == [
+        {"name": "c"},
+        {"name": "a", "extra": 1},
+    ]
+
+
+def test_a_copy_listed_before_the_item_it_copies_leaves_that_item_its_fields():
+    """The copy takes the original's id and the original the alias, when the
+    copy comes first: both still start from the loaded item."""
+    stored = {"__id__": "p1", "title": "t", "extra": 1}
+    rebuilt = {"__id__": "p1", "title": "t"}
+    loaded = [{"__id__": "a", "panels": [stored]}]
+    before = [{"__id__": "a", "panels": [rebuilt]}]
+    after = [
+        {"__id__": "new", "panels": [{"__id__": "p1", "title": "t"}]},
+        {"__id__": "a", "panels": [{"__id__": "copy", "title": "t"}]},
+    ]
+    moved = {("__id__", "p1"): (stored, rebuilt)}
+
+    merged = apply_edits(
+        loaded,
+        before,
+        after,
+        moved=moved,
+        aliases={("__id__", "copy"): ("__id__", "p1")},
+    )
+
+    assert merged == [
+        {"__id__": "new", "panels": [stored]},
+        {"__id__": "a", "panels": [{**stored, "__id__": "copy"}]},
+    ]
+    assert moved == {("__id__", "p1"): (stored, rebuilt)}
+
+
+def test_a_long_list_merges_without_comparing_every_pair(monkeypatch):
+    count = 5_000
+    loaded = [{"__id__": f"p{i}", "title": i, "extra": 1} for i in range(count)]
+    before = [{"__id__": f"p{i}", "title": i} for i in range(count)]
+    after = [dict(item) for item in reversed(before)]
+    after[0]["title"] = "new"
+    lookups = 0
+    item_id = _spec_edits._item_id
+
+    def counted(item):
+        nonlocal lookups
+        lookups += 1
+        return item_id(item)
+
+    monkeypatch.setattr(_spec_edits, "_item_id", counted)
+
+    merged = apply_edits(loaded, before, after)
+
+    assert merged[0] == {**loaded[-1], "title": "new"}
+    assert merged[1:] == loaded[-2::-1]
+    assert lookups < 20 * count

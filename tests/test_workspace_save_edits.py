@@ -82,6 +82,86 @@ def test_a_panel_moved_to_another_section_keeps_what_the_sdk_does_not_model():
     assert second["panels"] == [panel]
 
 
+def _unmodelled_panel():
+    return line_plot(
+        "p1",
+        "loss",
+        unmodelled={"kept": True},
+        layout={"x": 0, "y": 0, "w": 12, "h": 6},
+    )
+
+
+def _move_into_an_appended_section(workspace):
+    panel = workspace.sections[0].panels.pop(0)
+    workspace.sections.append(ws.Section(name="New", panels=[panel]))
+
+
+def _move_into_an_inserted_section(workspace):
+    panel = workspace.sections[0].panels.pop(0)
+    workspace.sections.insert(0, ws.Section(name="New", panels=[panel]))
+
+
+def _replace_the_section_with_one_holding_its_panels(workspace):
+    section = workspace.sections[0]
+    workspace.sections[0] = ws.Section(name="New", panels=section.panels)
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        _move_into_an_appended_section,
+        _move_into_an_inserted_section,
+        _replace_the_section_with_one_holding_its_panels,
+    ],
+)
+def test_a_panel_moved_to_a_new_section_keeps_what_the_sdk_does_not_model(edit):
+    panel = _unmodelled_panel()
+    spec = spec_with_sections(bank_section("a", "A", [panel]))
+
+    saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
+
+    [new] = [s for s in sections_of(saved) if s["name"] == "New"]
+    assert new["panels"] == [panel]
+
+
+def _copy_into_a_new_section_after(workspace):
+    duplicate = copy.deepcopy(workspace.sections[0].panels[0])
+    workspace.sections.append(ws.Section(name="New", panels=[duplicate]))
+
+
+def _copy_into_a_new_section_before(workspace):
+    duplicate = copy.deepcopy(workspace.sections[0].panels[0])
+    workspace.sections.insert(0, ws.Section(name="New", panels=[duplicate]))
+
+
+def _copy_before_the_original(workspace):
+    panels = workspace.sections[0].panels
+    panels.insert(0, copy.deepcopy(panels[0]))
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        _copy_into_a_new_section_after,
+        _copy_into_a_new_section_before,
+        _copy_before_the_original,
+    ],
+    ids=["new section after", "new section before", "same section, before"],
+)
+def test_a_copied_panel_and_its_original_keep_what_the_sdk_does_not_model(edit):
+    """Wherever the copy is put: the first of the two in the spec keeps the
+    stored id, and the other one gets an id of its own."""
+    panel = _unmodelled_panel()
+    spec = spec_with_sections(bank_section("a", "A", [panel]))
+
+    saved = fetch_then_save(copy.deepcopy(spec), edit=edit)
+
+    panels = [p for section in sections_of(saved) for p in section["panels"]]
+    assert len(panels) == 2
+    assert [p["__id__"] == "p1" for p in panels] == [True, False]
+    assert [{**p, "__id__": "p1"} for p in panels] == [panel, panel]
+
+
 def test_a_panel_moved_out_of_a_section_stored_without_an_id_keeps_what_the_sdk_does_not_model():
     """The rebuild gives such a section an id, so its panels cannot be found
     through the section's id."""

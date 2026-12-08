@@ -1,6 +1,7 @@
 """Saves of stored specs in shapes the app rarely writes, and of values the
 JSON a save sends cannot hold."""
 
+import copy
 import json
 
 import pytest
@@ -147,6 +148,20 @@ def test_spec_with_no_sections_list_saves():
     saved = fetch_then_save(spec)
 
     assert saved == spec
+
+
+def test_spec_with_no_run_sets_key_saves():
+    spec = minimal_spec()
+    del spec["section"]["runSets"]
+
+    def edit_the_query(workspace):
+        workspace.runset_settings.query = "abc"
+
+    assert fetch_then_save(copy.deepcopy(spec)) == spec
+    saved = fetch_then_save(spec, edit_the_query)
+
+    [run_set] = saved["section"]["runSets"]
+    assert run_set["search"]["query"] == "abc"
 
 
 def test_section_subclass_appended_to_a_loaded_workspace_saves():

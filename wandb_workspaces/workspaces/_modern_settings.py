@@ -19,10 +19,11 @@ it: the app ignores the legacy block as soon as the modern one has a key.
 `seed_modern_blocks` gives the loaded spec the block the app would migrate
 to, so the save's edits land on top of it, and `unseed_untouched` takes the
 seed back out wherever no edit reached it, so an unedited save sends the
-spec as loaded.
+spec as loaded. A seed is a `SeededBlock`, which says what it replaced; an
+edit replaces it with a plain dict.
 """
 
-from typing import Any, Dict, FrozenSet, List, Tuple
+from typing import Any, Dict, FrozenSet
 
 from wandb_workspaces import _viewspec
 
@@ -136,7 +137,24 @@ def has_settings(modern: Any) -> bool:
     return isinstance(modern, dict) and any(key != "ref" for key in modern)
 
 
-Seed = Tuple[Dict[str, Any], Any]
+class SeededBlock(dict):
+    """A modern settings block put into a loaded spec by `seed_modern_blocks`,
+    with what it replaced. It stays a `SeededBlock` for as long as nothing
+    was written into it: the merge and `_spec_edits.set_at` both write into
+    a plain-dict copy of a block, never into the block itself. So a block
+    that is still one after the edits were applied is one no edit reached,
+    however the spec around it was copied in between."""
+
+    def __init__(self, block: Dict[str, Any], container: Dict[str, Any], key: str):
+        super().__init__(block)
+        self.was_stored = key in container
+        self.replaced = container.get(key)
+
+    def put_back(self, container: Dict[str, Any], key: str) -> None:
+        if self.was_stored:
+            container[key] = self.replaced
+        else:
+            del container[key]
 
 
 def _modern_keys() -> FrozenSet[str]:
@@ -158,14 +176,13 @@ def _seed_from(legacy: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def seed_modern_blocks(spec: Dict[str, Any]) -> List[Seed]:
+def seed_modern_blocks(spec: Dict[str, Any]) -> None:
     """Give `spec`, a loaded spec, the modern settings blocks the app would
     migrate its legacy ones to, wherever the app would do that migration.
-    Returns each seed with the value it replaced, for `unseed_untouched`."""
-    seeds: List[Seed] = []
+    `unseed_untouched` takes them back out."""
     section = spec.get("section")
     if not isinstance(section, dict):
-        return seeds
+        return
     panel_bank_config = section.get("panelBankConfig") or {}
     modern = section.get("workspaceSettings")
     if not has_settings(modern):
@@ -179,8 +196,7 @@ def seed_modern_blocks(spec: Dict[str, Any]) -> List[Seed]:
         )
         if isinstance(modern, dict) and "ref" in modern:
             seed = {"ref": modern["ref"], **seed}
-        seeds.append((seed, section.get("workspaceSettings", MISSING)))
-        section["workspaceSettings"] = seed
+        section["workspaceSettings"] = SeededBlock(seed, section, "workspaceSettings")
     for bank_section in panel_bank_config.get("sections") or []:
         if not isinstance(bank_section, dict):
             continue
@@ -191,16 +207,15 @@ def seed_modern_blocks(spec: Dict[str, Any]) -> List[Seed]:
         seed = _seed_from(bank_section.get("localPanelSettings") or {})
         if isinstance(modern, dict) and "ref" in modern:
             seed = {"ref": modern["ref"], **seed}
-        seeds.append((seed, bank_section.get("sectionSettings", MISSING)))
-        bank_section["sectionSettings"] = seed
-    return seeds
+        bank_section["sectionSettings"] = SeededBlock(
+            seed, bank_section, "sectionSettings"
+        )
 
 
-def unseed_untouched(spec: Dict[str, Any], seeds: List[Seed]) -> None:
+def unseed_untouched(spec: Dict[str, Any]) -> None:
     """Put back what `seed_modern_blocks` replaced wherever `spec`, the spec
-    after the edits were applied, still holds the seed itself: the overlay
-    returns a loaded value as is when no edit reached it, and a new dict
-    when one did."""
+    after the edits were applied, still holds a `SeededBlock`: no edit
+    reached that block."""
     section = spec.get("section")
     if not isinstance(section, dict):
         return
@@ -211,12 +226,6 @@ def unseed_untouched(spec: Dict[str, Any], seeds: List[Seed]) -> None:
     ]
     for container in containers:
         for key in ("workspaceSettings", "sectionSettings"):
-            if key not in container:
-                continue
-            for seed, original in seeds:
-                if container[key] is seed:
-                    if original is MISSING:
-                        del container[key]
-                    else:
-                        container[key] = original
-                    break
+            block = container.get(key)
+            if isinstance(block, SeededBlock):
+                block.put_back(container, key)
