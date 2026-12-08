@@ -217,6 +217,38 @@ def test_changing_pinned_columns_replaces_the_pinned_order():
     run_feed = saved["section"]["runSets"][0]["runFeed"]
     assert run_feed["columnPinned"] == {"run:displayName": True, "summary:new": True}
     assert run_feed["columnVisible"] == {"run:displayName": True, "summary:new": True}
-    assert run_feed["columnOrder"] == ["run:displayName", "summary:new"]
+    # The pinned columns come first; a stored column that is no longer pinned
+    # keeps a place after them.
+    assert run_feed["columnOrder"] == ["run:displayName", "summary:new", "summary:old"]
     # An edit next to a field the SDK does not model leaves that field alone.
     assert run_feed["pageSize"] == 50
+
+
+def test_pinning_a_column_keeps_the_order_of_the_other_stored_columns():
+    def pin(workspace):
+        workspace.runset_settings.pinned_columns = ["run:displayName", "summary:new"]
+
+    stored_order = ["run:state", "run:displayName", "config:lr", "summary:loss"]
+    spec = minimal_spec(
+        runSets=[
+            run_set(
+                runFeed={
+                    "columnVisible": {"run:displayName": True, "config:lr": True},
+                    "columnPinned": {"run:displayName": True},
+                    "columnOrder": stored_order,
+                }
+            )
+        ]
+    )
+
+    assert fetch_then_save(copy.deepcopy(spec)) == spec
+    run_feed = fetch_then_save(spec, edit=pin)["section"]["runSets"][0]["runFeed"]
+
+    assert run_feed["columnOrder"] == [
+        "run:displayName",
+        "summary:new",
+        "run:state",
+        "config:lr",
+        "summary:loss",
+    ]
+    assert run_feed["columnVisible"]["config:lr"] is True

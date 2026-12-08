@@ -73,6 +73,9 @@ def spec_to_save(workspace: Workspace, view: internal.View) -> Tuple[dict, dict]
         _spec_edits.force_paths(spec, rebuilt, paths_set(workspace))
         write_edited_legacy_filters(spec, workspace._loaded_rebuild, rebuilt)
         write_run_set_id_for_new_group_colors(spec, workspace._loaded_rebuild, rebuilt)
+        keep_stored_column_order(
+            spec, workspace._loaded_spec, workspace._loaded_rebuild, rebuilt
+        )
         spec["section"] = {
             **spec["section"],
             "runSets": list(spec["section"]["runSets"]) + other_run_sets,
@@ -122,6 +125,26 @@ def write_run_set_id_for_new_group_colors(
     added = set(colors_after or {}) - set(colors_before or {})
     if any(run_set_id in key for key in added):
         _spec_edits.set_at(spec, RUN_SET_ID_PATH, run_set_id)
+
+
+COLUMN_ORDER_PATH = ("section", "runSets", 0, "runFeed", "columnOrder")
+
+
+def keep_stored_column_order(
+    spec: dict, stored: dict, before: dict, after: dict
+) -> None:
+    """The SDK models the pinned columns only, so both rebuilds hold just
+    those as the column order. When the user changes them, the pinned
+    columns are written first, in the user's order, and the other stored
+    columns keep their order after them."""
+    _, order_before = _spec_edits.value_at(before, COLUMN_ORDER_PATH)
+    _, order_after = _spec_edits.value_at(after, COLUMN_ORDER_PATH)
+    _, stored_order = _spec_edits.value_at(stored, COLUMN_ORDER_PATH)
+    if order_before == order_after or not isinstance(stored_order, list):
+        return
+    pinned = list(order_after or [])
+    rest = [column for column in stored_order if column not in pinned]
+    _spec_edits.set_at(spec, COLUMN_ORDER_PATH, pinned + rest)
 
 
 def without_invalid_colors(workspace: Workspace, spec: dict) -> dict:

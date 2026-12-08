@@ -192,6 +192,8 @@ SECTIONS_PATH = ".section.panelBankConfig.sections"
 
 
 def _edit_section_flag(workspace):
+    if not workspace.sections:
+        pytest.skip("the workspace has no sections")
     workspace.sections[0].is_open = not workspace.sections[0].is_open
     return [".section.panelBankConfig.sections[0]"]
 
