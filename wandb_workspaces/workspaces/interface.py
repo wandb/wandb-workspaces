@@ -67,13 +67,11 @@ from .. import expr
 from . import (
     _api,
     _contract,
-    _fields_set,
-    _modern_settings,
     _save,
-    _spec_edits,
     _view_names,
     internal,
 )
+from ._save import fields_set, merge, modern_settings
 from .errors import ViewSpecConflictError
 from ._run_color_groups import (
     RUN_COLOR_GROUP_KEY_PREFIX,
@@ -173,7 +171,7 @@ def _read_settings(
         paths = [tuple(err["loc"]) for err in e.errors()]
         wandb.termwarn(
             f"Could not read {len(paths)} workspace setting(s) "
-            f"({_spec_edits.format_paths(paths)}); showing defaults for them. "
+            f"({merge.format_paths(paths)}); showing defaults for them. "
             "They are kept as stored on save."
         )
         return fallback
@@ -600,11 +598,11 @@ class Section(Base):
         # `sectionSettings`, which the internal model does not carry; the
         # legacy `localPanelSettings` is the fallback, as in the app.
         organized = (raw or {}).get("sectionSettings")
-        if isinstance(organized, dict) and _modern_settings.has_settings(organized):
-            legacy = _modern_settings.legacy_from_organized(organized)
+        if isinstance(organized, dict) and modern_settings.has_settings(organized):
+            legacy = modern_settings.legacy_from_organized(organized)
         elif raw and raw.get("localPanelSettings"):
             # The legacy block may hold the app's current keys too.
-            legacy = _modern_settings.normalized_legacy(raw["localPanelSettings"])
+            legacy = modern_settings.normalized_legacy(raw["localPanelSettings"])
         else:
             legacy = None
         if legacy is not None:
@@ -1113,7 +1111,7 @@ class Workspace(Base):
             if key != "ref"
         }
         if workspace_settings_raw:
-            legacy = _modern_settings.legacy_from_organized(workspace_settings_raw)
+            legacy = modern_settings.legacy_from_organized(workspace_settings_raw)
             # Read below, with a guard: the app can store a transient 'pending'.
             raw_auto_generate = legacy.pop("shouldAutoGeneratePanels", None)
             auto_generate_panels = (
@@ -1124,7 +1122,7 @@ class Workspace(Base):
             )
         elif raw_section.get("settings"):
             # The legacy block may hold the app's current keys too.
-            legacy = _modern_settings.normalized_legacy(raw_section["settings"])
+            legacy = modern_settings.normalized_legacy(raw_section["settings"])
             section_settings = _read_settings(
                 internal.ViewspecSectionSettings, legacy, model.spec.section.settings
             )
@@ -1620,7 +1618,7 @@ class Workspace(Base):
         return self
 
 
-# Record which fields the user assigns on these classes (see _fields_set).
+# Record which fields the user assigns on these classes (see `_save.fields_set`).
 # A save writes an assigned field even when its value is unchanged, so setting
 # a field to its default still stores it. Each class is paired with the table
 # that says where its fields go in the spec.
@@ -1628,9 +1626,9 @@ class Workspace(Base):
 # Workspace has an empty table because it has no such fields of its own. It is
 # registered so that replacing `workspace.settings` or
 # `workspace.runset_settings` counts as assigning every field of the new object.
-_fields_set.register(Workspace, {})
-_fields_set.register(WorkspaceSettings, _fields_set.WORKSPACE_SETTING_PATHS)
-_fields_set.register(RunsetSettings, _fields_set.RUNSET_PATHS)
-_fields_set.register(Section, _fields_set.SECTION_PATHS)
-_fields_set.register(SectionLayoutSettings, _fields_set.SECTION_LAYOUT_PATHS)
-_fields_set.register(SectionPanelSettings, _fields_set.SECTION_PANEL_SETTING_PATHS)
+fields_set.register(Workspace, {})
+fields_set.register(WorkspaceSettings, fields_set.WORKSPACE_SETTING_PATHS)
+fields_set.register(RunsetSettings, fields_set.RUNSET_PATHS)
+fields_set.register(Section, fields_set.SECTION_PATHS)
+fields_set.register(SectionLayoutSettings, fields_set.SECTION_LAYOUT_PATHS)
+fields_set.register(SectionPanelSettings, fields_set.SECTION_PANEL_SETTING_PATHS)

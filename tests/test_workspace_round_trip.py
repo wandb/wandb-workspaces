@@ -20,7 +20,7 @@ under the legacy `settings`) were not ported: the write contract rejects
 them, so keeping them is not frontend behavior.
 
 A save starts from the loaded spec and applies the user's edits onto it
-(wandb_workspaces/workspaces/_spec_edits.py), so every field below survives
+(wandb_workspaces/workspaces/_save/merge.py), so every field below survives
 whether or not the SDK models it.
 """
 

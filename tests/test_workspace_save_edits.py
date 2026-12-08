@@ -16,7 +16,7 @@ import pytest
 import wandb_workspaces.reports.v2 as wr
 import wandb_workspaces.workspaces as ws
 from wandb_workspaces import expr
-from wandb_workspaces.workspaces import _fields_set
+from wandb_workspaces.workspaces._save import fields_set
 
 from .fake_view_server import (
     FakeViewServer,
@@ -403,16 +403,16 @@ def test_an_edited_filter_is_saved_whole_in_the_v2_format_and_reads_back(path, e
 def test_fields_set_are_recorded_and_cleared_by_a_save():
     server = FakeViewServer(spec=copy.deepcopy(APP_SPEC))
     workspace = load_workspace(server)
-    assert _fields_set.fields_set(workspace.sections[0]) == set()
+    assert fields_set.fields_set(workspace.sections[0]) == set()
 
     workspace.sections[0].is_open = True
     workspace.settings.smoothing_weight = 2
-    assert _fields_set.fields_set(workspace.sections[0]) == {"is_open"}
-    assert _fields_set.fields_set(workspace.settings) == {"smoothing_weight"}
+    assert fields_set.fields_set(workspace.sections[0]) == {"is_open"}
+    assert fields_set.fields_set(workspace.settings) == {"smoothing_weight"}
 
     save_workspace(server, workspace)
-    assert _fields_set.fields_set(workspace.sections[0]) == set()
-    assert _fields_set.fields_set(workspace.settings) == set()
+    assert fields_set.fields_set(workspace.sections[0]) == set()
+    assert fields_set.fields_set(workspace.settings) == set()
 
 
 def test_recording_fields_set_does_not_change_the_public_classes():
@@ -420,7 +420,7 @@ def test_recording_fields_set_does_not_change_the_public_classes():
     kept beside the fields, not as one of them."""
     a, b = ws.Section(name="A"), ws.Section(name="A")
     a.is_open = False
-    assert _fields_set.fields_set(a) == {"is_open"}
+    assert fields_set.fields_set(a) == {"is_open"}
     assert a == b
     assert repr(a) == repr(b)
     assert "_fields_set" not in repr(a)
@@ -443,7 +443,7 @@ def test_a_copied_object_keeps_its_fields_set():
     section = ws.Section(name="A")
     section.is_open = True
 
-    assert _fields_set.fields_set(copy.deepcopy(section)) == {"is_open"}
+    assert fields_set.fields_set(copy.deepcopy(section)) == {"is_open"}
 
 
 def test_panel_classes_are_unchanged():
@@ -452,8 +452,8 @@ def test_panel_classes_are_unchanged():
     panel = wr.LinePlot(title="loss")
     panel.title = "accuracy"
 
-    assert wr.LinePlot not in _fields_set._TABLES
-    assert _fields_set.fields_set(panel) == set()
+    assert wr.LinePlot not in fields_set._TABLES
+    assert fields_set.fields_set(panel) == set()
 
 
 # Replacing objects and copying the workspace

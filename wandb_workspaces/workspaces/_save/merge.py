@@ -1,18 +1,18 @@
 """Apply the edits made to a loaded workspace onto the spec it was loaded from.
 
-The SDK's public objects cover a fraction of a workspace spec. Rebuilding the
-spec from them on save, as the SDK did, drops every field they do not model
-and resets every field they fill with a default. Instead, a save starts from
-the spec as loaded and changes only what the user changed.
+The public objects cover a fraction of a workspace spec. A spec built from
+them alone drops every field they do not model and resets every field they
+fill with a default. So a save starts from the spec as loaded and changes
+only what the user changed.
 
 This is a three-way merge. `apply_edits(loaded, before, after)` takes the
-spec as loaded, what the SDK rebuilds from the public objects right after
-loading (`before`, the base), and what it rebuilds at save time (`after`).
+spec as loaded, the spec built from the public objects right after loading
+(`before`, the base), and the one built from them at save time (`after`).
 Where `before` and `after` agree, the loaded value is kept, whatever it is.
 Where they differ, the user made an edit, and `after` wins at that path.
-Keys the SDK does not model are never in `before` or `after`, so they pass
+Keys the public objects do not model are never in `before` or `after`, so they pass
 through. It differs from a merge of three versions of one document in two
-ways: the base is the SDK's partial view of the loaded spec, not the spec
+ways: the base is the public objects' partial view of the loaded spec, not the spec
 itself, and only one side is ever edited, so there are no conflicts to
 resolve. (A change made on the server since the load is refused by the
 server, not merged.)
@@ -22,14 +22,14 @@ are matched by a key, not by position, and each matched pair is merged. The
 key of a section, panel or run set is its `__id__` or `id`, and a scalar is
 its own key. An item with no key falls back to equality and then to
 position. So a panel the user reordered or a section they renamed keeps the
-fields the SDK does not model, and an item whose key is new is new content.
+fields the public objects do not model, and an item whose key is new is new content.
 An item that left its list for another one (a panel moved to another section)
 is found through `moved` (see `moved_items`), so it keeps them too. A copy,
 which the rebuild gives an id of its own, is found through `aliases`: it
 starts from the item it was copied from, under its own id.
 
 `force_paths` covers the one edit the comparison cannot see: a field assigned
-the value the SDK already showed for it, when the loaded spec lacks the key.
+the value it already showed, when the loaded spec lacks the key.
 """
 
 from collections import deque
@@ -320,7 +320,7 @@ def set_at(spec: Any, path: Tuple[Any, ...], value: Any) -> None:
     dicts along the path are replaced by copies, so a node the overlay kept
     as loaded is not written into: a copy and its original may share
     it, and a seeded settings block must stop being one once something
-    under it is written (see _modern_settings.SeededBlock)."""
+    under it is written (see modern_settings.SeededBlock)."""
     node = _detached(spec, path[:-1])
     if node is None:
         return

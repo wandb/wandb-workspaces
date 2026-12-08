@@ -140,7 +140,7 @@ def has_settings(modern: Any) -> bool:
 class SeededBlock(dict):
     """A modern settings block put into a loaded spec by `seed_modern_blocks`,
     with what it replaced. It stays a `SeededBlock` for as long as nothing
-    was written into it: the merge and `_spec_edits.set_at` both write into
+    was written into it: the merge and `merge.set_at` both write into
     a plain-dict copy of a block, never into the block itself. So a block
     that is still one after the edits were applied is one no edit reached,
     however the spec around it was copied in between."""

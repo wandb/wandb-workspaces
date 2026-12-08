@@ -9,7 +9,8 @@ from wandb_workspaces._graphql import execute_graphql, get_app_url
 from wandb_workspaces.utils.validators import validate_spec_version
 from wandb_workspaces.workspaces.errors import ViewSpecConflictError
 
-from . import _contract, _spec_edits
+from . import _contract
+from ._save import merge
 from ._view_names import (
     _internal_name_to_url_query_str,
     _url_query_str_to_internal_name,
@@ -53,7 +54,7 @@ def fetch_view(entity: str, project: str, view_name: str) -> View:
             "%d place(s). Loading it anyway:\n%s",
             display_name,
             len(errors),
-            _spec_edits.format_path_lines([path for path, _ in errors]),
+            merge.format_path_lines([path for path, _ in errors]),
         )
     parsed_spec = WorkspaceViewspec.model_validate(raw_spec)
 

@@ -1,7 +1,7 @@
 """Applying a workspace's edits onto the spec it was loaded from."""
 
-from wandb_workspaces.workspaces import _spec_edits
-from wandb_workspaces.workspaces._spec_edits import (
+from wandb_workspaces.workspaces._save import merge
+from wandb_workspaces.workspaces._save.merge import (
     apply_edits,
     format_path_lines,
     value_at,
@@ -233,14 +233,14 @@ def test_a_long_list_merges_without_comparing_every_pair(monkeypatch):
     after = [dict(item) for item in reversed(before)]
     after[0]["title"] = "new"
     lookups = 0
-    item_id = _spec_edits._item_id
+    item_id = merge._item_id
 
     def counted(item):
         nonlocal lookups
         lookups += 1
         return item_id(item)
 
-    monkeypatch.setattr(_spec_edits, "_item_id", counted)
+    monkeypatch.setattr(merge, "_item_id", counted)
 
     merged = apply_edits(loaded, before, after)
 

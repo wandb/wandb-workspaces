@@ -2,12 +2,12 @@
 
 import copy
 
-from wandb_workspaces.workspaces._spec_edits import set_at
+from wandb_workspaces.workspaces._save.merge import set_at
 import json
 
 import jsonschema
 
-from wandb_workspaces.workspaces import _modern_settings as ms
+from wandb_workspaces.workspaces._save import modern_settings as ms
 
 from .spec_harness import SCHEMA_DIR
 
