@@ -1,4 +1,4 @@
-"""Copy the view spec schema from wandb/core into schema/viewspec/.
+"""Copy the view spec schema from wandb/core into wandb_workspaces/_viewspec/schema/.
 
 The schema lives in the private wandb/core repo, in packages/wandb-schemas.
 This repo is public, so the build and tests read the committed copy, and
@@ -8,7 +8,7 @@ newer core commit:
     uv run python scripts/sync_schema.py --ref <core commit sha>
 
 It downloads with your `gh` login and records the commit it copied in
-schema/viewspec/SOURCE.json.
+wandb_workspaces/_viewspec/schema/SOURCE.json.
 """
 
 import argparse
@@ -25,7 +25,12 @@ FILES = {
     # The write contract: the only shape a client may save.
     "viewspec.lean.schema.json": "write",
 }
-DEST = pathlib.Path(__file__).resolve().parent.parent / "schema" / "viewspec"
+DEST = (
+    pathlib.Path(__file__).resolve().parent.parent
+    / "wandb_workspaces"
+    / "_viewspec"
+    / "schema"
+)
 
 
 def gh_api(path):

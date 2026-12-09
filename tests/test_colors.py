@@ -2,6 +2,7 @@ import pytest
 
 import wandb_workspaces.reports.v2 as wr
 import wandb_workspaces.workspaces as ws
+from tests.fake_view_server import FakeViewServer, save_workspace
 from wandb_workspaces.utils.colors import is_valid_color, transparent_color
 
 
@@ -81,7 +82,12 @@ def test_workspace_drops_invalid_run_colors():
             }
         ),
     )
-    assert workspace._to_model().spec.section.custom_run_colors == {"good": "#ff0000"}
+    server = FakeViewServer()
+
+    save_workspace(server, workspace)
+
+    [saved] = server.saved_specs()
+    assert saved["section"]["customRunColors"] == {"good": "#ff0000"}
 
 
 def test_workspace_drops_invalid_group_colors():
@@ -93,5 +99,9 @@ def test_workspace_drops_invalid_group_colors():
             group_colors={"vit": "#59A14F", "resnet": "rgb(31"},
         ),
     )
-    colors = workspace._to_model().spec.section.custom_run_colors
-    assert list(colors.values()) == ["#59A14F"]
+    server = FakeViewServer()
+
+    save_workspace(server, workspace)
+
+    [saved] = server.saved_specs()
+    assert list(saved["section"]["customRunColors"].values()) == ["#59A14F"]

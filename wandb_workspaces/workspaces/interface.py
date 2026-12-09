@@ -29,13 +29,33 @@ workspace.save()
 import base64
 import copy
 import dataclasses
-from typing import Any, Dict, Iterable, Literal, Optional, Tuple, Union, cast
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    Literal,
+    Optional,
+    Set,
+    Tuple,
+    Type,
+    TypeVar,
+    Union,
+    cast,
+)
 from typing import List as LList
 from urllib.parse import urlparse, urlunparse
 
 import wandb
 from annotated_types import Annotated, Ge
-from pydantic import AfterValidator, ConfigDict, Field, PositiveInt, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    ValidationError,
+    model_validator,
+)
 from pydantic.dataclasses import dataclass
 
 from wandb_workspaces.reports.v2.interface import PanelTypes, _lookup_panel
@@ -44,7 +64,14 @@ from wandb_workspaces.utils.colors import is_valid_color
 from wandb_workspaces.utils.validators import parse_view_url, validate_no_emoji
 
 from .. import expr
-from . import _api, _view_names, internal
+from . import (
+    _api,
+    _contract,
+    _save,
+    _view_names,
+    internal,
+)
+from ._save import fields_set, merge, modern_settings
 from .errors import ViewSpecConflictError
 from ._run_color_groups import (
     RUN_COLOR_GROUP_KEY_PREFIX,
@@ -128,6 +155,27 @@ __all__ = [
 
 dataclass_config = ConfigDict(validate_assignment=True, extra="forbid")
 
+SettingsModel = TypeVar("SettingsModel", bound=BaseModel)
+
+
+def _read_settings(
+    model_cls: Type[SettingsModel], legacy: dict, fallback: SettingsModel
+) -> SettingsModel:
+    """`legacy`, a settings block in the legacy shape, as `model_cls`. A value
+    the model cannot read (a setting the SDK has no attribute for, stored in
+    a shape it does not expect) keeps the SDK from showing the settings, not
+    from loading the workspace: the save leaves them as stored anyway."""
+    try:
+        return model_cls.model_validate(legacy)
+    except ValidationError as e:
+        paths = [tuple(err["loc"]) for err in e.errors()]
+        wandb.termwarn(
+            f"Could not read {len(paths)} workspace setting(s) "
+            f"({merge.format_paths(paths)}); showing defaults for them. "
+            "They are kept as stored on save."
+        )
+        return fallback
+
 
 def _key_to_string(key: expr.Key) -> str:
     return f"{key.section}:{key.name}"
@@ -154,13 +202,6 @@ def _group_color_path_segments(path: object) -> Optional[Tuple[Any, ...]]:
     if isinstance(path, GroupPath):
         return path.segments
     return None
-
-
-def _is_valid_run_color(run_id: str, color: str) -> bool:
-    if not color or is_valid_color(color):
-        return True
-    wandb.termwarn(f"Omitting run color for {run_id!r}; {color!r} is not a color.")
-    return False
 
 
 def _serialize_group_colors(
@@ -207,12 +248,6 @@ def _serialize_group_colors(
         if not isinstance(raw_color, str):
             wandb.termwarn(
                 f"Omitting group color for path {raw_path!r}; color must be a string."
-            )
-            continue
-        if not is_valid_color(raw_color):
-            wandb.termwarn(
-                f"Omitting group color for path {raw_path!r}; "
-                f"{raw_color!r} is not a color."
             )
             continue
 
@@ -542,9 +577,9 @@ class Section(Base):
     )
     panel_settings: SectionPanelSettings = Field(default_factory=SectionPanelSettings)
 
-    # Set from a loaded spec's `__id__`, never generated (unlike Panel._id). A
-    # fresh section then omits `__id__`; a loaded one keeps its id so placement
-    # overrides resolve.
+    # The section's `__id__`: from the spec for a loaded section, generated on
+    # the first save for one made in the SDK, as the app does for a section
+    # made in the UI. Placement overrides refer to it.
     _id: Optional[str] = Field(default=None, init=False, repr=False)
 
     # App-managed section flags loaded from the spec and round-tripped verbatim
@@ -556,19 +591,44 @@ class Section(Base):
     _default_name: Optional[str] = Field(default=None, init=False, repr=False)
 
     @classmethod
-    def _from_model(cls, model: internal.PanelBankConfigSectionsItem):
+    def _from_model(
+        cls, model: internal.PanelBankConfigSectionsItem, raw: Optional[dict] = None
+    ):
+        # `raw` is the section as stored. The app keeps section settings in
+        # `sectionSettings`, which the internal model does not carry; the
+        # legacy `localPanelSettings` is the fallback, as in the app.
+        organized = (raw or {}).get("sectionSettings")
+        if isinstance(organized, dict) and modern_settings.has_settings(organized):
+            legacy = modern_settings.legacy_from_organized(organized)
+        elif raw and raw.get("localPanelSettings"):
+            # The legacy block may hold the app's current keys too.
+            legacy = modern_settings.normalized_legacy(raw["localPanelSettings"])
+        else:
+            legacy = None
+        if legacy is not None:
+            local_panel_settings = _read_settings(
+                internal.LocalPanelSettings, legacy, model.local_panel_settings
+            )
+        else:
+            local_panel_settings = model.local_panel_settings
         obj = cls(
             name=model.name,
             panels=[_lookup_panel(p) for p in model.panels],
             is_open=model.is_open,
             pinned=model.pinned if model.pinned is not None else False,
             layout_settings=SectionLayoutSettings._from_model(model.flow_config),
-            panel_settings=SectionPanelSettings._from_model(model.local_panel_settings),
+            panel_settings=SectionPanelSettings._from_model(local_panel_settings),
         )
         obj._id = model.id
         obj._is_panels_auto = model.is_panels_auto
         obj._default_name = model.default_name
         return obj
+
+    def _ensure_id(self) -> str:
+        """The section's `__id__`, generated once and kept on the object."""
+        if not self._id:
+            object.__setattr__(self, "_id", _generate_name())
+        return cast(str, self._id)
 
     def _to_model(self):
         panel_models = [p._to_model() for p in self.panels]
@@ -589,10 +649,12 @@ class Section(Base):
         flow_config = self.layout_settings._to_model()
         local_panel_settings = self.panel_settings._to_model()
 
+        self._ensure_id()
+
         # Add warning that panel layout only works if they set section settings layout = "custom"
 
         return internal.PanelBankConfigSectionsItem(
-            id=self._id or None,
+            id=self._id,
             name=self.name,
             panels=panel_models,
             is_open=self.is_open,
@@ -945,6 +1007,18 @@ class Workspace(Base):
         default=None, init=False, repr=False
     )
 
+    # What the workspace was last loaded or saved as: a save applies the
+    # user's edits since then onto that spec (see `_save.Baseline`).
+    _baseline: Any = Field(default_factory=_save.Baseline, init=False, repr=False)
+    # The `__id__` of the Hidden Panels section a new workspace gets on save.
+    _hidden_panels_id: Optional[str] = Field(default=None, init=False, repr=False)
+    # The id given to a copy: a section or panel whose `__id__` an earlier one
+    # of the same save already has. Keyed by that id and how many earlier
+    # ones have it, so the copy keeps its id from save to save.
+    _copy_ids: Dict[Tuple[str, int], str] = Field(
+        default_factory=dict, init=False, repr=False
+    )
+
     @property
     def auto_generate_panels(self) -> Optional[bool]:
         return self._auto_generate_panels
@@ -978,13 +1052,16 @@ class Workspace(Base):
         custom_run_colors_passthrough: Dict[str, object] = {}
         runset_model = model.spec.section.run_sets[0]
 
-        disabled_runs = runset_model.selections.tree
-        for item in disabled_runs:
+        # With `root: 1` the tree lists the hidden runs; with `root: 0` it
+        # lists the visible ones.
+        selections = runset_model.selections
+        listed_runs_disabled = selections.root != 0
+        for item in selections.tree:
             if isinstance(item, str):
-                run_settings[item] = RunSettings(disabled=True)
+                run_settings[item] = RunSettings(disabled=listed_runs_disabled)
             else:
                 for child_id in item.children:
-                    run_settings[child_id] = RunSettings(disabled=True)
+                    run_settings[child_id] = RunSettings(disabled=listed_runs_disabled)
 
         custom_run_colors = model.spec.section.custom_run_colors
         for k, v in custom_run_colors.items():
@@ -1007,26 +1084,51 @@ class Workspace(Base):
             color = v
 
             if id not in run_settings:
-                run_settings[id] = RunSettings(color=color)
+                # A run the tree does not list: visible when the tree lists
+                # the hidden runs, hidden when it lists the visible ones.
+                run_settings[id] = RunSettings(
+                    color=color, disabled=not listed_runs_disabled
+                )
             else:
                 run_settings[id].color = color
 
         regex_query = True if model.spec.section.run_sets[0].search.is_regex else False
 
-        section_settings = model.spec.section.settings
         panel_bank_settings = model.spec.section.panel_bank_config.settings
+        if model.raw_spec is not None:
+            raw_section = model.raw_spec.get("section") or {}
+        else:
+            # A view built without the stored JSON: the internal model has
+            # the modern block as a dict, which is enough for the settings.
+            raw_section = {"workspaceSettings": model.spec.section.workspace_settings}
 
-        # shouldAutoGeneratePanels moved from legacy `section.settings` to modern
-        # `section.workspaceSettings`, so prefer a populated modern block (more
-        # than just `ref`) and fall back to legacy, matching the app. Guard for a
-        # bool because the app can store a transient 'pending'.
-        workspace_settings_raw = model.spec.section.workspace_settings or {}
-        if any(key != "ref" for key in workspace_settings_raw):
-            raw_auto_generate = workspace_settings_raw.get("shouldAutoGeneratePanels")
+        # Workspace settings moved from the legacy `section.settings` to
+        # `section.workspaceSettings`. Like the app, read the modern block
+        # when it has anything beyond `ref`, else the legacy one.
+        workspace_settings_raw = {
+            key: value
+            for key, value in (raw_section.get("workspaceSettings") or {}).items()
+            if key != "ref"
+        }
+        if workspace_settings_raw:
+            legacy = modern_settings.legacy_from_organized(workspace_settings_raw)
+            # Read below, with a guard: the app can store a transient 'pending'.
+            raw_auto_generate = legacy.pop("shouldAutoGeneratePanels", None)
             auto_generate_panels = (
                 raw_auto_generate if isinstance(raw_auto_generate, bool) else None
             )
+            section_settings = _read_settings(
+                internal.ViewspecSectionSettings, legacy, model.spec.section.settings
+            )
+        elif raw_section.get("settings"):
+            # The legacy block may hold the app's current keys too.
+            legacy = modern_settings.normalized_legacy(raw_section["settings"])
+            section_settings = _read_settings(
+                internal.ViewspecSectionSettings, legacy, model.spec.section.settings
+            )
+            auto_generate_panels = section_settings.should_auto_generate_panels
         else:
+            section_settings = model.spec.section.settings
             auto_generate_panels = section_settings.should_auto_generate_panels
         x_axis = expr._convert_be_to_fe_metric_name(section_settings.x_axis)
         point_viz_method: Literal["bucketing", "downsampling"]
@@ -1037,7 +1139,13 @@ class Workspace(Base):
         elif pvm is None:
             point_viz_method = "bucketing"
         else:
-            raise Exception(f"Unexpected value for {pvm=}")
+            # A value the SDK does not know, like the neighbouring settings:
+            # show the default and leave it as stored.
+            wandb.termwarn(
+                f"Could not read the workspace setting pointVisualizationMethod={pvm!r}; "
+                "showing the default for it. It is kept as stored on save."
+            )
+            point_viz_method = "bucketing"
         remove_legends_from_panels = (
             False if section_settings.suppress_legends is None else True
         )
@@ -1093,6 +1201,8 @@ class Workspace(Base):
             )
             filter_string = expr.filters_v2_to_string(stashed_v2)
 
+        raw_sections = (raw_section.get("panelBankConfig") or {}).get("sections") or []
+
         # then construct the Workspace object
         obj = cls(
             entity=model.entity,
@@ -1100,8 +1210,10 @@ class Workspace(Base):
             name=model.display_name,
             auto_generate_panels=auto_generate_panels,
             sections=[
-                Section._from_model(s)
-                for s in model.spec.section.panel_bank_config.sections
+                Section._from_model(
+                    s, raw_sections[i] if i < len(raw_sections) else None
+                )
+                for i, s in enumerate(model.spec.section.panel_bank_config.sections)
             ],
             settings=workspace_settings,
             runset_settings=RunsetSettings(
@@ -1141,6 +1253,18 @@ class Workspace(Base):
         obj._stashed_custom_panel_dumps = {
             key: dump for key, (_, dump) in obj._custom_panel_index().items()
         } or None
+        if model.raw_spec is not None:
+            loaded_spec = model.raw_spec
+        else:
+            loaded_spec = model.spec.model_dump(by_alias=True, exclude_none=True)
+        _save.record_load(
+            obj,
+            loaded_spec,
+            selections=selections.model_dump(by_alias=True),
+            run_disabled={
+                run_id: settings.disabled for run_id, settings in run_settings.items()
+            },
+        )
         return obj
 
     def _custom_panel_index(self) -> Dict[str, Tuple[Optional[str], dict]]:
@@ -1209,17 +1333,69 @@ class Workspace(Base):
 
         return config_overrides, placement_overrides
 
+    def _sections_to_model(self) -> LList[internal.PanelBankConfigSectionsItem]:
+        """The sections in the order a save writes them (see
+        `_save.section_order`). A new workspace gets a Hidden Panels section, as
+        one made in the UI has."""
+        shown = [self.sections[i]._to_model() for i in _save.section_order(self)]
+        hidden = [s for s in shown if s.name == _save.HIDDEN_PANELS]
+        # A workspace made in the SDK gets one on its first save and keeps it
+        # on every save after, as the saved spec holds it but `sections` does
+        # not; a loaded workspace without one is left as it is.
+        if not hidden and (self._baseline.spec is None or self._hidden_panels_id):
+            if not self._hidden_panels_id:
+                object.__setattr__(self, "_hidden_panels_id", _generate_name())
+            hidden = [
+                internal.PanelBankConfigSectionsItem(
+                    id=self._hidden_panels_id,
+                    name=_save.HIDDEN_PANELS,
+                    is_open=False,
+                    pinned=False,
+                    is_panels_auto=False,
+                    panels=[],
+                )
+            ]
+            return shown + hidden
+        return shown
+
+    def _selections_to_model(self) -> internal.RunsetSelections:
+        """The run set's `selections`. With `root: 1`, the default, the tree
+        lists the hidden runs. With `root: 0`, loaded from a workspace the app
+        saved that way, it lists the visible runs, and a save keeps the loaded
+        tree and applies only the visibility changes the user made."""
+        run_settings = self.runset_settings.run_settings
+        stashed = self._baseline.selections
+        if not stashed or stashed.get("root") != 0:
+            return internal.RunsetSelections(
+                tree=[run_id for run_id, s in run_settings.items() if s.disabled]
+            )
+
+        tree = list(stashed.get("tree") or [])
+        changed = {
+            run_id
+            for run_id, s in run_settings.items()
+            if s.disabled != self._baseline.run_disabled.get(run_id, True)
+        }
+        if changed and not all(isinstance(item, str) for item in tree):
+            wandb.termwarn(
+                "This workspace lists its visible runs by group, which the SDK "
+                "cannot edit; the run visibility changes were not saved."
+            )
+        elif changed:
+            tree = [run_id for run_id in tree if run_id not in changed]
+            tree += sorted(
+                run_id for run_id in changed if not run_settings[run_id].disabled
+            )
+        return internal.RunsetSelections(
+            root=0, bounds=stashed.get("bounds") or [], tree=tree
+        )
+
     def _to_model(self) -> internal.View:
-        sections = [s._to_model() for s in self.sections]
+        sections = self._sections_to_model()
         config_overrides, placement_overrides = self._reconciled_overrides()
 
         is_regex = True if self.runset_settings.regex_query else None
         auto_organize_prefix = 2 if self.settings.group_by_prefix == "last" else 1
-
-        if self.settings.sort_panels_alphabetically:
-            wandb.termwarn(
-                "settings.sort_panels_alphabetically=True; this may change panel order from what is currently defined in sections!"
-            )
 
         x_axis = expr._convert_fe_to_be_metric_name(self.settings.x_axis)
         point_viz_method = (
@@ -1268,11 +1444,14 @@ class Workspace(Base):
                 expr.expr_to_filters(self.runset_settings.filters)  # type: ignore[arg-type] # validator ensures this is always str
             )
 
+        # A run set made in the SDK gets an id on its first save, as one made
+        # in the UI has; group colors are keyed by it.
         runset_id = self._internal_runset_id
-        if self.runset_settings.group_colors and not runset_id:
+        if not runset_id:
             runset_id = _generate_name()
             object.__setattr__(self, "_internal_runset_id", runset_id)
 
+        # A run whose color the user cleared leaves the map, as in the app.
         custom_run_colors = {
             **self.runset_settings._custom_run_colors_passthrough,
             **_serialize_group_colors(
@@ -1283,7 +1462,7 @@ class Workspace(Base):
             **{
                 id: config.color
                 for id, config in self.runset_settings.run_settings.items()
-                if _is_valid_run_color(id, config.color)
+                if config.color
             },
         }
 
@@ -1330,13 +1509,7 @@ class Workspace(Base):
                             sort=internal.Sort(
                                 keys=[o.to_key() for o in self.runset_settings.order]
                             ),
-                            selections=internal.RunsetSelections(
-                                tree=[
-                                    id
-                                    for id, config in self.runset_settings.run_settings.items()
-                                    if config.disabled
-                                ],
-                            ),
+                            selections=self._selections_to_model(),
                             baseline_run_id=(
                                 _encode_pin(
                                     self.runset_settings.baseline_run,
@@ -1385,19 +1558,36 @@ class Workspace(Base):
                 the second, so a change saved in the same second as the version
                 you loaded, or as your own last save, isn't detected.
         """
+        self._warn_before_save()
         view = self._to_model()
 
         # If creating a new view with `ws.Workspace(...)`
         if not view.name:
             view.name = _view_names._generate_view_name()
 
-        resp = _api.upsert_view2(view)
-        self._set_saved_view(resp["upsertView"]["view"])
+        self._upsert(view)
 
         wandb.termlog(f"View saved: {self.url}")
         return self
 
-    def _set_saved_view(self, saved: Dict[str, Any]) -> None:
+    def _upsert(self, view: internal.View) -> None:
+        rebuilt, view.raw_spec = _save.spec_to_save(self, view)
+        resp = _api.upsert_view2(view)
+        # Recording the save replaces the baseline spec with the spec just sent.
+        # The schema check compares against the spec from before the save, to
+        # tell what this save wrote from what was already stored, so keep it.
+        spec_before_save = self._baseline.spec
+        # The server has the save: record it before the check, which may fail.
+        self._set_saved_view(resp["upsertView"]["view"], view.raw_spec, rebuilt)
+        _save.warn_write_errors(view.raw_spec, spec_before_save)
+
+    def _warn_before_save(self) -> None:
+        if self.settings.sort_panels_alphabetically:
+            wandb.termwarn(
+                "settings.sort_panels_alphabetically=True; this may change panel order from what is currently defined in sections!"
+            )
+
+    def _set_saved_view(self, saved: Dict[str, Any], spec: dict, rebuilt: dict) -> None:
         # Record what the server returned. After a create, name and id are new and
         # needed for the next save and the URL; after an update they are unchanged.
         self._internal_name = saved["name"]
@@ -1405,6 +1595,8 @@ class Workspace(Base):
         # The new timestamp guards the next save, so saving twice in a row
         # does not conflict with itself.
         self._internal_updated_at = saved.get("updatedAt")
+        # The next save starts from what was just stored.
+        _save.record_save(self, spec, rebuilt)
 
     def save_as_new_view(self):
         """
@@ -1413,14 +1605,30 @@ class Workspace(Base):
         Returns:
             Workspace: The updated workspace with the saved internal name and ID.
         """
+        self._warn_before_save()
         view = self._to_model()
 
         # Generate a new view name and ID
         view.name = _view_names._generate_view_name()
         view.id = ""
 
-        resp = _api.upsert_view2(view)
-        self._set_saved_view(resp["upsertView"]["view"])
+        self._upsert(view)
 
         wandb.termlog(f"View saved: {self.url}")
         return self
+
+
+# Record which fields the user assigns on these classes (see `_save.fields_set`).
+# A save writes an assigned field even when its value is unchanged, so setting
+# a field to its default still stores it. Each class is paired with the table
+# that says where its fields go in the spec.
+#
+# Workspace has an empty table because it has no such fields of its own. It is
+# registered so that replacing `workspace.settings` or
+# `workspace.runset_settings` counts as assigning every field of the new object.
+fields_set.register(Workspace, {})
+fields_set.register(WorkspaceSettings, fields_set.WORKSPACE_SETTING_PATHS)
+fields_set.register(RunsetSettings, fields_set.RUNSET_PATHS)
+fields_set.register(Section, fields_set.SECTION_PATHS)
+fields_set.register(SectionLayoutSettings, fields_set.SECTION_LAYOUT_PATHS)
+fields_set.register(SectionPanelSettings, fields_set.SECTION_PANEL_SETTING_PATHS)

@@ -142,11 +142,11 @@ uv run pytest --cov=wandb_workspaces --cov-report=html
 
 ### Round-trip tests against stored workspaces
 
-The SDK must be able to load a workspace the app saved, save it back, and lose nothing. The tests in `tests/test_workspace_round_trip.py`, `tests/test_spec_corpus.py` and `tests/test_workspace_new_content.py` check this by serving a stored spec from a fake server, loading it with `Workspace.from_url`, saving it (untouched or after an edit), and comparing the JSON the save sent with the JSON it loaded. They also check the saved spec against the view spec schema's write contract, pinned in `schema/viewspec/`.
+The SDK must be able to load a workspace the app saved, save it back, and lose nothing. The tests in `tests/test_workspace_round_trip.py`, `tests/test_spec_corpus.py` and `tests/test_workspace_new_content.py` check this by serving a stored spec from a fake server, loading it with `Workspace.from_url`, saving it (untouched or after an edit), and comparing the JSON the save sent with the JSON it loaded. They also check the saved spec against the view spec schema's write contract, pinned in `wandb_workspaces/_viewspec/schema/`.
 
-A check that main fails today is marked `xfail(strict=True)`. When a change fixes it, the test fails until its mark is removed, so each fix shows up in the diff.
+If a change makes a check fail that the SDK should pass, mark it `xfail(strict=True, raises=AssertionError)` with the reason, rather than loosening the check. When a later change fixes it, the test fails until its mark is removed, so each fix shows up in the diff.
 
-**Committed specs** live in `tests/specs/`. Each one must pass the write contract itself and must not identify a customer: build it by hand, or from a workspace of your own. Run `uv run pytest tests/test_spec_corpus.py` after adding one; the first test tells you if the write contract rejects it.
+**Spec fixtures** live in `tests/spec_fixtures/`. Each one must pass the write contract itself and must not identify a customer: build it by hand, or from a workspace of your own. Run `uv run pytest tests/test_spec_corpus.py` after adding one; the first test tells you if the write contract rejects it.
 
 **Checking a real workspace** is a read-only, in-memory operation. The report fetches the stored spec with your `wandb login` credentials for the URL's host, loads and saves it against a fake server, and prints what the save dropped, changed and added, plus any write-contract errors. Nothing is written back, and nothing is saved to disk:
 
