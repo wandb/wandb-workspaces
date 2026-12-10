@@ -3,11 +3,12 @@ write contract rejects."""
 
 from __future__ import annotations
 
-import importlib.metadata
 import logging
 from typing import TYPE_CHECKING, List, Optional
 
 import wandb
+
+from wandb_workspaces import _client_metadata
 
 from .. import _contract
 from . import merge
@@ -90,7 +91,4 @@ def write_warning(spec: dict, produced: List[_contract.ContractError]) -> str:
 
 
 def _sdk_version() -> str:
-    try:
-        return importlib.metadata.version("wandb-workspaces")
-    except importlib.metadata.PackageNotFoundError:
-        return "unknown version"
+    return _client_metadata.package_version() or "unknown version"

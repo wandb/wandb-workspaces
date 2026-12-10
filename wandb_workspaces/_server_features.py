@@ -1,0 +1,48 @@
+"""Ask a W&B server which features it has, so a request can leave out a
+field an older server would reject."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict
+
+from wandb_workspaces._graphql import execute_graphql, get_app_url
+
+logger = logging.getLogger(__name__)
+
+_SERVER_FEATURES_QUERY = """
+    query ServerFeatures {
+        serverInfo {
+            features {
+                name
+                isEnabled
+            }
+        }
+    }
+    """
+
+# Each server's features, by its app URL, so a process asks a server once.
+# A failed request is not kept and is asked again.
+_features_by_server: Dict[str, Dict[str, bool]] = {}
+
+
+def server_supports(api: Any, feature: str) -> bool:
+    """Whether the server `api` points at reports `feature` as enabled.
+    False whenever the server cannot be asked, so a caller falls back to
+    the request an older server accepts."""
+    try:
+        server = get_app_url(api)
+        if server not in _features_by_server:
+            response = execute_graphql(api, _SERVER_FEATURES_QUERY)
+            _features_by_server[server] = {
+                f["name"]: f["isEnabled"] is True
+                for f in response["serverInfo"]["features"]
+            }
+        return _features_by_server[server].get(feature, False)
+    except Exception:
+        logger.debug(
+            "Could not ask the server for its features; treating %s as unsupported.",
+            feature,
+            exc_info=True,
+        )
+        return False
