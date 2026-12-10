@@ -17,6 +17,14 @@ UNKNOWN_FIELD_MESSAGE = (
     'In field "lastUpdatedAt": Unknown field.'
 )
 
+# How servers before 0.87 reject the client fields, in the same way.
+UNKNOWN_CLIENT_FIELD_MESSAGE = (
+    'Argument "input" has invalid value {id: $id, clientName: $clientName}.\n'
+    'In field "clientName": Unknown field.'
+)
+
+CLIENT_FIELDS_FEATURE = {"name": "VIEW_SAVE_CLIENT_FIELDS", "isEnabled": True}
+
 
 def service_api_error(message, http_status):
     from wandb.proto.wandb_api_pb2 import ApiErrorResponse
@@ -46,6 +54,10 @@ class FakeViewServer:
     `unknown_field_message`, when set, makes the server reject any upsert that
     sends `lastUpdatedAt`, like a server before 0.84. `upsert_error` is raised
     by every upsert instead of saving.
+
+    `client_fields`, when False, makes it a server before 0.87: it does not
+    list the client fields feature and rejects any upsert that names
+    `clientName` or `schemaVersion`.
     """
 
     def __init__(
@@ -55,12 +67,14 @@ class FakeViewServer:
         unknown_field_message=None,
         saved_updated_ats=(UPDATED_AT_SAVED, UPDATED_AT_SAVED_AGAIN),
         upsert_error=None,
+        client_fields=True,
     ):
         self.spec = spec
         self.updated_at = UPDATED_AT_LOADED
         self.unknown_field_message = unknown_field_message
         self.saved_updated_ats = list(saved_updated_ats)
         self.upsert_error = upsert_error
+        self.client_fields = client_fields
         self.client = Mock()
         self.client.app_url = "https://app.wandb.test"
         self.api = Mock()
@@ -94,7 +108,13 @@ class FakeViewServer:
                 }
             }
 
+        if "serverInfo" in query:
+            features = [CLIENT_FIELDS_FEATURE] if self.client_fields else []
+            return {"serverInfo": {"features": features}}
+
         if "upsertView" in query:
+            if not self.client_fields and sends_client_fields((query, variables)):
+                raise service_api_error(UNKNOWN_CLIENT_FIELD_MESSAGE, 400)
             if self.unknown_field_message and "lastUpdatedAt" in query:
                 raise service_api_error(self.unknown_field_message, 400)
             if self.upsert_error is not None:
@@ -120,6 +140,9 @@ class FakeViewServer:
             for c in self.client.execute_graphql.call_args_list
             if marker in c.args[0]
         ]
+
+    def feature_queries(self):
+        return self.queries("serverInfo")
 
     def upserts(self):
         return self.queries("upsertView")
@@ -154,6 +177,14 @@ def fetch_then_save(spec, edit=None):
 def sends_last_updated_at(upsert):
     query, variables = upsert
     return "lastUpdatedAt" in query or "lastUpdatedAt" in variables
+
+
+def sends_client_fields(upsert):
+    query, variables = upsert
+    return any(
+        name in query or name in (variables or {})
+        for name in ("clientName", "schemaVersion")
+    )
 
 
 def capture_termwarns(monkeypatch):

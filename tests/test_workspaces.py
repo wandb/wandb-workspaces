@@ -238,7 +238,6 @@ def test_load_workspace_from_url(app_url, url):
         assert ckwargs["variables"] == {
             "viewType": "project-view",
             "entityName": "test_entity",
-            "projectName": "test_project",
             "name": "test_project",
             "viewName": "nw-51cset95tvn-v",
         }
@@ -659,8 +658,14 @@ def test_save_workspace():
         workspace.save()
         workspace.save_as_new_view()
 
-        assert mock_client.execute_graphql.call_count == 3
-        cargs_list = mock_client.execute_graphql.call_args_list
+        # Each save also asks the server for its features; this mock gives no
+        # list, so the saves send no client fields.
+        cargs_list = [
+            c
+            for c in mock_client.execute_graphql.call_args_list
+            if "upsertView" in c[0][0]
+        ]
+        assert len(cargs_list) == 3
 
         # Important: id SHOULD not be in the first call as view hasn't been created
         assert "id" not in cargs_list[0].kwargs["variables"]
