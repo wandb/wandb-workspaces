@@ -22,7 +22,8 @@ _SERVER_FEATURES_QUERY = """
     """
 
 # Each server's features, by its app URL, so a process asks a server once.
-# A failed request is not kept and is asked again.
+# A server that could not be asked is kept as having none, so a server too
+# old to list its features does not get a failed request on every save.
 _features_by_server: Dict[str, Dict[str, bool]] = {}
 
 
@@ -30,19 +31,22 @@ def server_supports(api: Any, feature: str) -> bool:
     """Whether the server `api` points at reports `feature` as enabled.
     False whenever the server cannot be asked, so a caller falls back to
     the request an older server accepts."""
+    server = get_app_url(api)
+    if server not in _features_by_server:
+        _features_by_server[server] = _ask_for_features(api)
+    return _features_by_server[server].get(feature, False)
+
+
+def _ask_for_features(api: Any) -> Dict[str, bool]:
     try:
-        server = get_app_url(api)
-        if server not in _features_by_server:
-            response = execute_graphql(api, _SERVER_FEATURES_QUERY)
-            _features_by_server[server] = {
-                f["name"]: f["isEnabled"] is True
-                for f in response["serverInfo"]["features"]
-            }
-        return _features_by_server[server].get(feature, False)
+        response = execute_graphql(api, _SERVER_FEATURES_QUERY)
+        return {
+            f["name"]: f["isEnabled"] is True
+            for f in response["serverInfo"]["features"]
+        }
     except Exception:
         logger.debug(
-            "Could not ask the server for its features; treating %s as unsupported.",
-            feature,
+            "Could not ask the server for its features; treating it as having none.",
             exc_info=True,
         )
-        return False
+        return {}

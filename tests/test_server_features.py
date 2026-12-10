@@ -53,16 +53,18 @@ def test_each_server_is_asked_once_for_its_features():
     [
         features_answer({"name": FEATURE, "isEnabled": False}),
         features_answer({"name": "ARTIFACT_TAGS", "isEnabled": True}),
+        {"serverInfo": {"features": None}},
         Exception("connection reset"),
     ],
-    ids=["disabled", "not-listed", "request-failed"],
+    ids=["disabled", "not-listed", "no-feature-list", "request-failed"],
 )
 def test_a_feature_the_server_does_not_report_is_unsupported(answer):
     assert not server_supports(FakeApi(answer), FEATURE)
 
 
-def test_a_failed_request_is_asked_again():
-    api = FakeApi(Exception("connection reset"), ENABLED)
+def test_a_server_that_could_not_be_asked_is_not_asked_again():
+    api = FakeApi(Exception("Cannot query field 'features'"), ENABLED)
 
     assert not server_supports(api, FEATURE)
-    assert server_supports(api, FEATURE)
+    assert not server_supports(api, FEATURE)
+    assert len(api.calls) == 1
