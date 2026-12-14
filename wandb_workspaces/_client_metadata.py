@@ -29,7 +29,10 @@ def schema_version() -> Optional[str]:
     """The version of the pinned write schema, the contract a save is
     checked against, from its `$id`
     (`https://wandb.ai/schemas/viewspec/<version>/<file>`). None when the
-    schema does not carry one."""
-    schema_id = _viewspec.load_schema(_viewspec.WRITE_SCHEMA).get("$id") or ""
+    schema does not carry one or cannot be read."""
+    try:
+        schema_id = _viewspec.load_schema(_viewspec.WRITE_SCHEMA).get("$id") or ""
+    except (OSError, ValueError):
+        return None
     match = re.search(r"/viewspec/([^/]+)/", schema_id)
     return match.group(1) if match else None

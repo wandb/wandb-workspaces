@@ -62,7 +62,7 @@ def test_a_server_without_the_fields_gets_the_same_save_without_them(monkeypatch
     )
     new_server = FakeViewServer(spec=copy.deepcopy(stored))
     old_server = FakeViewServer(spec=copy.deepcopy(stored), client_fields=False)
-    old_server.client.app_url = "https://old.wandb.test"
+    old_server.client.base_url = "https://api.old.wandb.test"
 
     for server in (new_server, old_server):
         workspace = load_workspace(server)

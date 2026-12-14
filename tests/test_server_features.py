@@ -20,11 +20,11 @@ class FakeApi:
     """A `wandb.Api()`. Each features query takes the next of `answers`; an
     exception among them is raised."""
 
-    def __init__(self, *answers, app_url="https://app.wandb.test"):
+    def __init__(self, *answers, base_url="https://api.wandb.test"):
         self.answers = list(answers)
         self.calls = []
         self._service_api = types.SimpleNamespace(
-            app_url=app_url, execute_graphql=self._execute
+            base_url=base_url, execute_graphql=self._execute
         )
 
     def _execute(self, query, variables=None):
@@ -36,8 +36,8 @@ class FakeApi:
 
 
 def test_each_server_is_asked_once_for_its_features():
-    new_server = FakeApi(ENABLED, app_url="https://new.wandb.test")
-    old_server = FakeApi(features_answer(), app_url="https://old.wandb.test")
+    new_server = FakeApi(ENABLED, base_url="https://api.new.wandb.test")
+    old_server = FakeApi(features_answer(), base_url="https://api.old.wandb.test")
 
     assert server_supports(new_server, FEATURE)
     assert server_supports(new_server, FEATURE)

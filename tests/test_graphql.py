@@ -3,7 +3,7 @@ import sys
 import textwrap
 import types
 
-from wandb_workspaces._graphql import execute_graphql, get_app_url
+from wandb_workspaces._graphql import execute_graphql, get_app_url, get_base_url
 
 
 def test_report_and_workspace_imports_do_not_require_wandb_gql():
@@ -114,3 +114,10 @@ def test_get_app_url_falls_back_to_legacy_client():
         client = Client()
 
     assert get_app_url(Api()) == "https://legacy.wandb.test/"
+
+
+def test_get_base_url_falls_back_to_legacy_settings():
+    class Api:
+        settings = {"base_url": "https://api.legacy.wandb.test"}
+
+    assert get_base_url(Api()) == "https://api.legacy.wandb.test"

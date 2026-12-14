@@ -1,6 +1,7 @@
 """The client name and schema version a workspace save sends."""
 
 import importlib.metadata
+from unittest.mock import Mock
 
 import pytest
 
@@ -28,10 +29,14 @@ def test_schema_version_is_the_version_both_pinned_schemas_carry():
 
 
 @pytest.mark.parametrize(
-    "schema",
-    [{}, {"$id": "https://wandb.ai/schemas/viewspec.schema.json"}],
-    ids=["no-id", "no-version"],
+    "load_schema",
+    [
+        Mock(return_value={}),
+        Mock(return_value={"$id": "https://wandb.ai/schemas/viewspec.schema.json"}),
+        Mock(side_effect=FileNotFoundError),
+    ],
+    ids=["no-id", "no-version", "unreadable"],
 )
-def test_no_schema_version_when_the_pinned_schema_has_none(monkeypatch, schema):
-    monkeypatch.setattr(_viewspec, "load_schema", lambda name: schema)
+def test_no_schema_version_when_the_pinned_schema_has_none(monkeypatch, load_schema):
+    monkeypatch.setattr(_viewspec, "load_schema", load_schema)
     assert _client_metadata.schema_version() is None

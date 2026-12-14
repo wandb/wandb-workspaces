@@ -77,6 +77,7 @@ class FakeViewServer:
         self.client_fields = client_fields
         self.client = Mock()
         self.client.app_url = "https://app.wandb.test"
+        self.client.base_url = "https://api.wandb.test"
         self.api = Mock()
         self.api._service_api = self.client
         self.client.execute_graphql.side_effect = self._execute
